@@ -1,1027 +1,786 @@
 # Lycantoons Local Archive Manager
 
 > Gerenciador local em Python para catalogar obras e preservar capítulos
-> e páginas para consulta offline, com retomada de downloads e
-> verificação de integridade básica dos arquivos.
+> e páginas para consulta offline, com retomada de downloads, limites de
+> consumo, parada automática em caso de bloqueio, validação de integridade
+> e fila persistente de tarefas.
 
 ## Informações do repositório
 
 -   **Nome sugerido:** `lycantoons-local-archive-manager`
 -   **Descrição curta para o GitHub:**
-    `Gerenciador local em Python para catalogar obras do Lycantoons, preservar capítulos e páginas para consulta offline e retomar downloads incompletos.`
+    `Gerenciador local em Python para catalogar obras do Lycantoons, preservar capítulos e páginas para consulta offline, retomar downloads incompletos e respeitar limites de acesso.`
 -   **Plataforma-alvo:** Windows
 -   **Interface:** terminal (CLI)
--   **Navegador automatizado:** Microsoft Edge via Playwright
+-   **Navegador automatizado:** Microsoft Edge (visível) via Playwright
+-   **Versão documentada:** Python v6 (etapas 5 a 10) / BAT v3 / README v4
 
 ------------------------------------------------------------------------
 
 # PARTE I --- GUIA DE INSTALAÇÃO E UTILIZAÇÃO
 
-Esta parte é voltada a quem deseja instalar, configurar e utilizar o
-programa. A Parte II contém a documentação técnica destinada à
-manutenção do código, inclusive por ferramentas de IA.
+A Parte I é voltada a quem instala e usa o programa. A Parte II contém a
+documentação técnica para manutenção do código, inclusive por IA.
 
-## 1. Objetivo
+## 1. Objetivo e recursos
 
-O Lycantoons Local Archive Manager organiza uma biblioteca local de
-obras do site Lycantoons. O programa cadastra obras por URL, obtém o
-mapa de capítulos, consulta os dados de páginas e salva as imagens em
-pastas locais.
+O programa cadastra obras por URL, obtém o mapa de capítulos, consulta os
+dados de páginas e salva as imagens em pastas locais. Recursos:
 
-Principais recursos:
+-   Catálogo local com múltiplas obras e importação de pastas existentes.
+-   Download por capítulo, com retomada e validação de cada imagem.
+-   **Limites de consumo:** 60 capítulos por dia e 30 capítulos em
+    qualquer janela de 6 horas, persistidos entre execuções.
+-   **Parada automática em bloqueio** (HTTP 403, 429 ou 503), com estado
+    persistente que impede novas requisições até liberação manual.
+-   **Intervalo mínimo entre requisições** e retentativas apenas para
+    falhas transitórias.
+-   **Quarentena e reconciliação** de arquivos suspeitos, sem apagar nada.
+-   **Painel de progresso** (velocidade, tempo, ETA do capítulo).
+-   **Fila persistente de tarefas** (obra inteira ou intervalo de
+    capítulos).
+-   **Logs estruturados** (JSON Lines) com rotação.
 
--   Cadastro de obras por link.
--   Catálogo local com múltiplas obras.
--   Importação de pastas existentes que já contenham mapas de capítulos.
--   Download de páginas por capítulo.
--   Retomada de downloads interrompidos.
--   Verificação local de capítulos e páginas faltantes.
--   Atualização do mapa de capítulos.
--   Listagem das obras cadastradas.
--   Abertura das pastas da biblioteca e de cada obra.
-
-O programa funciona pelo terminal. Não possui interface gráfica própria.
+O programa funciona pelo terminal e não possui interface gráfica própria.
 
 ## 2. Estrutura dos arquivos
 
-Coloque os arquivos do programa na mesma pasta. Exemplo:
+Coloque todos os arquivos do programa na mesma pasta (a biblioteca):
 
 ``` text
 Manhwas/
 ├── gerenciador_lycantoons.py
+├── fila_tarefas.py                # módulo obrigatório (fila de tarefas)
+├── config.json                    # criado com padrões se não existir
 ├── Iniciar_Gerenciador_Lycantoons.bat
 ├── README.md
-├── catalogo.json                 # criado automaticamente
-├── necromante_catastrofico/      # uma pasta por obra
+├── requirements.txt
+├── catalogo.json                  # criado automaticamente
+├── session_state.json             # bloqueio persistente (Circuit Breaker)
+├── quota_state.json               # reservas de capítulos (criado na 1ª reserva)
+├── fila_tarefas.json              # criado ao adicionar a 1ª tarefa
+├── logs/
+│   └── lycantoons.log             # JSON Lines, rotativo
+├── necromante_catastrofico/       # uma pasta por obra
 │   ├── capitulos.json
 │   ├── ids.json
+│   ├── falhas.txt
 │   ├── api_cache/
 │   ├── 001/
-│   ├── 002/
-│   └── ...
+│   │   ├── 0001.avif ...
+│   │   ├── manifesto.jsonl
+│   │   ├── quarentena/            # só se houver arquivos suspeitos
+│   │   └── .ok
+│   └── 002/ ...
 └── outra_obra/
 ```
 
-A pasta que contém `gerenciador_lycantoons.py` é a raiz da biblioteca. O
-catálogo e as pastas das obras ficam nela. Não é necessário criar
-manualmente uma pasta `Obras`.
+A pasta que contém `gerenciador_lycantoons.py` é a raiz da biblioteca. Os
+arquivos de estado (`session_state.json`, `quota_state.json`,
+`fila_tarefas.json`, `catalogo.json`) ficam ao lado do script.
 
 ## 3. Requisitos
 
--   Windows 10 ou 11.
--   Python 3 instalado e disponível pelo comando `python`.
--   Microsoft Edge instalado.
--   Conexão com a internet para consultar o site e baixar páginas.
-
-Dependências Python:
-
--   `requests`
--   `playwright`
-
-Instale-as pelo PowerShell:
+-   Windows 10 ou 11, Python 3 e Microsoft Edge instalados.
+-   Conexão com a internet.
+-   Dependências Python: `requests` e `playwright`.
 
 ``` powershell
 python -m pip install requests playwright
 ```
 
-O Playwright utiliza o Microsoft Edge instalado no sistema. O navegador
-é aberto de forma visível durante o processo de download.
+Ou, usando o arquivo do repositório:
+
+``` powershell
+python -m pip install -r requirements.txt
+```
+
+O Playwright usa o Edge já instalado no sistema (`channel="msedge"`). O
+navegador abre de forma **visível** durante os downloads.
 
 ## 4. Instalação e primeira execução
 
-1.  Crie ou escolha uma pasta para a biblioteca, por exemplo
-    `C:\Users\SeuUsuario\Documents\Manhwas`.
-2.  Coloque `gerenciador_lycantoons.py` e
-    `Iniciar_Gerenciador_Lycantoons.bat` nessa pasta.
-3.  Abra o PowerShell nessa pasta.
-4.  Instale as dependências com o comando da seção anterior.
-5.  Execute `Iniciar_Gerenciador_Lycantoons.bat`.
-
-Também é possível executar diretamente:
+1.  Escolha ou crie a pasta da biblioteca (ex.:
+    `C:\Users\SeuUsuario\Documents\Manhwas`).
+2.  Baixe o repositório (**Code > Download ZIP** ou `git clone`) e
+    extraia os arquivos nessa pasta: `gerenciador_lycantoons.py`,
+    `fila_tarefas.py`, `config.json`, `Iniciar_Gerenciador_Lycantoons.bat`,
+    `requirements.txt` e este README.
+3.  Instale as dependências (seção 3).
+4.  Execute `Iniciar_Gerenciador_Lycantoons.bat` ou, no PowerShell:
 
 ``` powershell
 python .\gerenciador_lycantoons.py
 ```
 
-O catálogo `catalogo.json` é criado automaticamente quando necessário.
+Na primeira execução, `config.json` (se ausente) e `logs/` são criados. Se
+não for possível criar o diretório de logs, o programa **aborta antes de
+qualquer operação externa**.
+
+**Arquivos de estado:** `session_state.json`, `quota_state.json`,
+`fila_tarefas.json` e `catalogo.json` são criados pelo próprio programa e
+não fazem parte do repositório. Se o `session_state.json` contiver
+`"blocked": true`, nenhuma requisição ao site será feita (veja a seção
+10). Ao atualizar uma instalação existente, **preserve os arquivos de
+estado dela**.
 
 ## 5. Menu principal
 
-O menu principal oferece as seguintes opções:
-
   Opção   Função
-  ------- -------------------------------------------------------
+  ------- -----------------------------------------------------------
   `1`     Adicionar nova obra pelo link
   `2`     Selecionar e continuar/gerenciar uma obra
-  `3`     Verificar todas as obras cadastradas
+  `3`     Verificar todas as obras cadastradas (resumo, sem rede)
   `4`     Abrir a pasta da biblioteca no Explorador de Arquivos
   `5`     Listar os nomes das obras cadastradas
+  `6`     Estado de acesso / liberação manual do bloqueio
+  `7`     Orçamento diário de capítulos (consulta os dois limites)
+  `8`     Fila de tarefas (obras e intervalos)
   `0`     Sair
-
-Na opção `5`, o programa exibe uma lista numerada com os nomes das obras
-e o total cadastrado.
 
 ## 6. Adicionar uma obra
 
-1.  No menu principal, escolha `1`.
-2.  Cole o link da página da série no Lycantoons.
-3.  O programa valida o endereço e tenta obter o HTML da página.
-4.  A partir dos dados da série, extrai o identificador e a lista de
+1.  Escolha `1` e cole o link da série (`lycantoons.com/series/slug`).
+2.  O programa tenta obter o HTML da página e extrair a lista de
     capítulos.
-5.  Cria uma pasta para a obra e salva os mapas locais.
-6.  Registra a obra no `catalogo.json`.
-
-O programa também pode solicitar um arquivo HTML salvo manualmente pelo
-navegador quando não consegue obter o mapa automaticamente. Informe o
-caminho completo do arquivo, se solicitado.
-
-O endereço esperado é uma página de série do domínio `lycantoons.com`,
-com caminho semelhante a `/series/slug-da-obra`.
+3.  Se a obtenção online falhar, pede o caminho de um **HTML salvo
+    manualmente** pelo navegador (ENTER cancela). Se a falha foi um
+    bloqueio (403/429/503) e você cancelar, a operação termina com o erro
+    de acesso, sem insistir.
+4.  Cria a pasta da obra, grava `capitulos.json` e `ids.json` e registra a
+    obra no `catalogo.json`.
 
 ## 7. Gerenciar uma obra
 
-No menu principal, escolha `2` e selecione a obra. O menu da obra
-permite:
-
   Opção   Função
-  ------- ----------------------------------------
-  `1`     Iniciar ou continuar o download
-  `2`     Verificar capítulos e páginas baixadas
+  ------- ----------------------------------------------------------
+  `1`     Continuar / iniciar download
+  `2`     Verificar capítulos e páginas baixadas (detalhado, sem rede)
   `3`     Atualizar a lista de capítulos no site
   `4`     Abrir a pasta da obra
-  `5`     Remover a obra do catálogo
-  `0`     Voltar ao menu principal
+  `5`     Remover a obra do catálogo (mantém os arquivos)
+  `6`     Reconciliar arquivos e marcadores (.ok)
+  `0`     Voltar
 
-**Atenção:** remover uma obra do catálogo não deve ser confundido com
-apagar sua pasta. Os arquivos locais são preservados pelo fluxo de
-remoção do cadastro.
+Remover a obra do catálogo **não** apaga a pasta.
 
 ## 8. Como o download funciona
 
-Para cada capítulo, o programa:
+Para cada capítulo do mapa local:
 
-1.  Obtém o ID do capítulo no mapa local.
-2.  Consulta o endpoint de páginas ou utiliza a resposta previamente
-    armazenada em cache.
-3.  Abre as URLs das imagens no Microsoft Edge controlado pelo
-    Playwright.
-4.  Verifica se a resposta contém uma imagem válida.
-5.  Salva cada página na pasta correspondente ao capítulo.
-6.  Registra os dados da página no manifesto.
-7.  Marca o capítulo como concluído quando todas as páginas esperadas
-    estiverem presentes.
+1.  Se existe `.ok` e todas as páginas esperadas passam na validação, o
+    capítulo é pulado, sem gastar reserva nem fazer requisição.
+2.  Caso contrário, o capítulo é **reservado** nos limites de consumo
+    (seção 9). Se um limite estiver atingido, o download pausa.
+3.  As URLs das páginas vêm do cache local (`api_cache/`) ou da API de
+    páginas, consultada no Edge.
+4.  Páginas já válidas são preservadas; arquivos inválidos e `.part`
+    abandonados vão para a `quarentena`.
+5.  Cada página faltante é aberta no Edge. A resposta precisa ser HTTP 200,
+    `Content-Type` de imagem, assinatura binária reconhecida e pelo menos
+    500 bytes.
+6.  A imagem é gravada como `.part`, renomeada com a extensão real (AVIF,
+    WebP, JPG, PNG ou GIF) e registrada no `manifesto.jsonl`.
+7.  Ao final, se todas as páginas esperadas forem válidas, o `.ok` é
+    criado.
 
-As imagens podem ser salvas em formatos como AVIF, WebP, JPG ou PNG,
-conforme o conteúdo recebido.
+Durante o processo aparecem a confirmação clássica
+`Página X/Y: obtendo no Edge... OK` e o painel de progresso (seção 13).
 
-## 9. Retomar downloads interrompidos
+## 9. Limites de consumo e configuração
 
-O programa foi projetado para continuar um download incompleto:
+Dois limites são aplicados **simultaneamente** e persistidos em
+`quota_state.json`:
 
--   Capítulos completos são ignorados quando suas páginas continuam
-    presentes.
--   Páginas já existentes são preservadas.
--   Páginas faltantes são baixadas novamente.
--   Arquivos temporários `.part` não são considerados páginas
-    concluídas.
--   O arquivo `.ok` indica que o capítulo foi concluído.
+-   **60 capítulos por data local** do computador (renova ao mudar a data).
+-   **30 capítulos em qualquer janela móvel de 6 horas** (atravessa a
+    meia-noite; uma reserva às 10h só libera a vaga às 16h).
 
-Para interromper, use `Ctrl+C` no terminal. Depois, execute o
-gerenciador novamente e selecione a mesma obra para continuar.
+Regras: o capítulo é reservado antes da consulta à API; capítulos
+iniciados contam mesmo se forem interrompidos ou falharem; repetir o mesmo
+capítulo no mesmo dia não gera segunda reserva diária; reiniciar o programa
+não zera os contadores. Se o arquivo de estado estiver ilegível, os
+downloads são bloqueados (falha fechada).
 
-Não apague manualmente `.ok`, `manifesto.jsonl`, `api_cache` ou os mapas
-sem entender o efeito. Em caso de dúvida, faça uma cópia de segurança da
-pasta da obra antes de qualquer alteração.
+Ordem de grandeza (estimativa, não garantia): 329 capítulos a 60 por dia
+levam cerca de 6 dias, e com intervalo de 10 s por requisição cada
+capítulo de ~10 páginas leva em torno de 2 minutos de espaçamento.
 
-## 10. Verificar downloads
+`config.json` (todas as seções e chaves são obrigatórias; chaves
+desconhecidas, tipos errados e valores negativos são rejeitados):
 
-A opção `3` do menu principal verifica todas as obras cadastradas. A
-opção `2` do menu da obra verifica uma obra individualmente.
+  Seção / chave                                Padrão   Significado
+  -------------------------------------------- -------- --------------------------------
+  `requests.min_interval_seconds`              10.0     Intervalo mínimo global entre requisições
+  `retry.max_attempts`                         3        Tentativas em falhas transitórias
+  `retry.base_delay_seconds`                   5.0      Atraso base (dobra a cada tentativa)
+  `retry.max_delay_seconds`                    60.0     Teto do atraso entre tentativas
+  `timeouts.http_seconds`                      40       Timeout da consulta do mapa
+  `timeouts.browser_navigation_ms`             60000    Timeout de navegação no Edge
+  `download.page_interval_seconds`             2.0      Pausa após cada página baixada
+  `download.chapter_interval_seconds`          5.0      Pausa após cada capítulo
+  `limits.daily_chapter_limit`                 60       Capítulos por data local
+  `limits.rolling_window_chapter_limit`        30       Capítulos por janela móvel
+  `limits.rolling_window_hours`                6        Tamanho da janela (horas)
+  `logging.enabled`                            true     Liga/desliga os logs
+  `logging.directory`                          "logs"   Pasta dos logs
+  `logging.max_bytes` / `logging.backup_count` 2097152 / 5   Rotação dos logs
 
-A verificação compara a quantidade esperada de páginas com os arquivos
-encontrados nas pastas dos capítulos. Ela não inicia downloads.
+Esses limites são controles operacionais **locais**: não são uma taxa
+aprovada pelo site nem garantem ausência de bloqueios. Não os eleve para
+tentar acelerar o processo.
 
-A verificação é local: não garante que o conteúdo remoto ainda esteja
-disponível e não substitui uma inspeção visual de todas as imagens.
+## 10. Bloqueio persistente e liberação manual
 
-## 11. Atualizar a lista de capítulos
+Se qualquer requisição receber **HTTP 403, 429 ou 503**, o programa:
 
-No menu de uma obra, escolha `3`. O programa tenta obter novamente o
-mapa de capítulos e atualizar `capitulos.json` e `ids.json`.
+1.  grava `session_state.json` com `"blocked": true` (status, operação,
+    data UTC e motivo);
+2.  interrompe a operação e **não repete** a requisição;
+3.  recusa qualquer nova requisição externa, inclusive em execuções
+    futuras, enquanto o bloqueio estiver ativo.
 
-Faça backup da pasta da obra antes de atualizar o mapa se houver dados
-importantes ou alterações locais. Uma atualização pode refletir mudanças
-feitas no site, como inclusão ou remoção de capítulos.
+A opção `6` do menu principal mostra o estado. Para registrar a liberação é
+preciso digitar `LIBERAR`. Isso apenas grava uma decisão local; **não
+confirma que o servidor voltou a aceitar requisições**. Libere somente
+depois do prazo e de confirmar o restabelecimento por um canal autorizado
+com o administrador do site. Não apague `session_state.json` para "reabrir"
+o acesso.
 
-## 12. Dados locais importantes
+## 11. Fila de tarefas
 
-  -----------------------------------------------------------------------
-  Arquivo/pasta                       Finalidade
-  ----------------------------------- -----------------------------------
-  `catalogo.json`                     Cadastro geral das obras
+Menu principal, opção `8`:
 
-  `capitulos.json`                    Dados dos capítulos da obra
+  Opção   Função
+  ------- -----------------------------------------------------------
+  `1`     Adicionar obra inteira
+  `2`     Adicionar intervalo de capítulos (inclusivo, ex.: 50 a 100)
+  `3`     Listar tarefas
+  `4`     Executar / retomar fila (exige digitar `EXECUTAR`)
+  `5`     Recolocar tarefas com falha como pendentes (confirmação s/N)
+  `0`     Voltar
 
-  `ids.json`                          Relação entre número do capítulo e
-                                      ID utilizado pela API
+Adicionar, listar e reprogramar **não acessam a internet**. A execução é
+estritamente sequencial (uma obra por vez). Estados: `pending`, `running`,
+`completed`, `failed`, `interrupted`, `paused_limit`. Se o programa fechar
+com uma tarefa `running`, ela vira `interrupted` na próxima abertura e pode
+ser retomada. A fila para quando há bloqueio persistente ou quando um limite
+de consumo é atingido, preservando as tarefas restantes. Uma tarefa cuja
+obra saiu do catálogo é marcada `failed`, sem apagar arquivos.
 
-  `api_cache/`                        Respostas da API armazenadas
-                                      localmente
+## 12. Retomar, verificar e reconciliar
 
-  `001/`, `002/` etc.                 Imagens de cada capítulo
+**Retomar:** execute o download de novo; páginas válidas são preservadas e
+só as faltantes são obtidas. Use `Ctrl+C` para interromper.
 
-  `.ok`                               Marcador de capítulo concluído
+**Verificar (obra opção 2, principal opção 3):** compara a quantidade
+esperada de páginas (`pageCount` ou cache da API) com os arquivos locais,
+validando assinatura, extensão, tamanho mínimo e SHA-256 do manifesto
+quando existir. Não usa a rede e não decodifica a imagem por completo.
 
-  `manifesto.jsonl`                   Registro das páginas salvas
+**Reconciliar (obra opção 6):**
 
-  `falhas.txt`                        Registro de falhas ocorridas
-  -----------------------------------------------------------------------
+1.  Executa uma auditoria somente leitura e mostra capítulos completos e
+    incompletos.
+2.  Pergunta se deve aplicar correções locais (`s/N`).
+3.  Se confirmado, move para `quarentena/` arquivos inválidos, duplicados e
+    `.part`, cria `.ok` onde o capítulo está íntegro e remove `.ok`
+    inconsistente. **Nada é apagado** e o `manifesto.jsonl` é preservado.
 
-## 13. Solução de problemas
+Dica: um capítulo íntegro sem `.ok` ainda consome reserva ao baixar; a
+reconciliação recria o `.ok` sem usar a rede nem o orçamento.
 
-**O comando `python` não é reconhecido**
+## 13. Painel de progresso e logs
 
-Instale o Python e habilite a opção de adicionar Python ao `PATH`. Feche
-e abra novamente o PowerShell.
+O painel mostra: posição do capítulo, páginas concluídas/total, velocidade
+média da sessão (só páginas realmente baixadas), tempo decorrido, ETA do
+**capítulo atual** (não da obra) e os contadores do dia e da janela de 6h.
+Ao final, um resumo com capítulos tentados, falhas, páginas baixadas e
+duração.
 
-**Erro de módulo `requests` ou `playwright`**
+Os logs ficam em `logs/lycantoons.log` (JSON Lines, 2 MiB por arquivo, 5
+arquivos antigos). Registram inicialização, requisições (status e duração),
+retentativas, bloqueios, reservas, limites e resultado dos capítulos. URLs,
+cookies, cabeçalhos e conteúdo de páginas **não** são registrados.
 
-Execute:
+## 14. Atualizar a lista de capítulos
 
-``` powershell
-python -m pip install requests playwright
-```
+Obra opção `3`: consulta de novo a página da obra e regrava `capitulos.json`
+e `ids.json`. Exige que o ID retornado coincida com o da obra cadastrada
+(IDs provisórios `local:...` são substituídos pelo oficial). Faça backup
+antes se houver dados importantes. A consulta usa a rede e está sujeita ao
+mesmo bloqueio persistente.
 
-**O Edge não abre**
+## 15. Dados locais importantes
 
-Confirme que o Microsoft Edge está instalado e atualizado. Verifique
-também se o Playwright está instalado no mesmo ambiente Python usado
-para iniciar o programa.
+  Arquivo/pasta                Finalidade
+  ---------------------------- ------------------------------------------------
+  `catalogo.json`              Cadastro geral das obras
+  `config.json`                Parâmetros de ritmo, limites e logs
+  `session_state.json`         Bloqueio persistente (não apagar)
+  `quota_state.json`           Reservas dos limites diário e móvel (preservar)
+  `fila_tarefas.json`          Fila persistente de tarefas
+  `logs/`                      Histórico operacional rotativo
+  `capitulos.json`, `ids.json` Mapa de capítulos e IDs da API (por obra)
+  `api_cache/`                 Respostas da API armazenadas localmente
+  `001/`, `002/` ...           Imagens de cada capítulo (decimais: `012_5`)
+  `.ok`                        Marcador de capítulo concluído e íntegro
+  `manifesto.jsonl`            Registro das páginas salvas (com SHA-256)
+  `quarentena/`                Arquivos suspeitos preservados
+  `falhas.txt`                 Registro de falhas por obra
 
-**A obra não aparece no catálogo**
+## 16. Solução de problemas
 
-Confirme que a pasta da obra está diretamente dentro da pasta que contém
-o script e que ela possui `capitulos.json` e `ids.json`. O programa não
-faz uma busca recursiva em todo o computador.
+**`python` não é reconhecido ou abre a Microsoft Store.** Instale o
+Python (`winget install -e --id Python.Python.3.12`), feche e reabra o
+PowerShell. Se persistir, use `py` no lugar de `python` (e `py -m pip`);
+para o `.bat`, troque `python` por `py` dentro dele.
 
-**O download foi interrompido**
+**Erro de módulo `requests`/`playwright`.** `python -m pip install requests playwright`.
 
-Execute o programa novamente e selecione a obra. O fluxo de retomada
-verifica os arquivos locais e tenta obter apenas as páginas faltantes.
+**O Edge não abre.** Confirme que o Edge está instalado e que o Playwright
+está no mesmo ambiente Python usado para iniciar o programa.
 
-**O site retorna 403, 429, 503 ou apresenta um desafio de acesso**
+**`config.json` inválido.** O programa não inicia e informa a chave com
+problema; corrija o arquivo (nenhum padrão é aplicado em silêncio).
 
-Interrompa a operação. O programa não tenta contornar Cloudflare,
-CAPTCHA, autenticação ou controles de acesso. Solicite ao administrador
-do site um método de acesso autorizado, uma liberação específica ou uma
-exportação oficial.
+**"Bloqueio persistente ativo".** Veja a seção 10. Nenhuma requisição foi
+feita.
+
+**"Limite diário/móvel atingido".** Aguarde o horário informado na
+mensagem; os limites não devem ser contornados.
+
+**Obra não aparece no catálogo.** A pasta precisa estar diretamente dentro
+da raiz e conter `capitulos.json` e `ids.json`; não há busca recursiva.
+
+**O site retorna 403, 429, 503 ou desafio de acesso.** O programa para e
+persiste o bloqueio. Ele não contorna Cloudflare, CAPTCHA, autenticação nem
+controles de acesso. Solicite ao administrador do site um método de acesso
+autorizado, uma liberação específica ou uma exportação oficial.
+
+## 17. Uso responsável
+
+Utilize o programa somente para conteúdo que você tenha autorização para
+preservar e de acordo com os termos e as regras aplicáveis. A autorização
+para preservar conteúdo não significa autorização para contornar
+mecanismos técnicos de controle de acesso.
+
+O projeto não implementa bypass de Cloudflare, CAPTCHA, autenticação,
+fingerprint do navegador ou rotação de proxies para contornar bloqueios.
 
 ------------------------------------------------------------------------
 
 # PARTE II --- DOCUMENTAÇÃO TÉCNICA PARA MANUTENÇÃO POR IA
 
-Esta seção é destinada a desenvolvedores e modelos de IA que precisem
-compreender, corrigir ou ampliar o projeto. Ela documenta arquitetura,
-dados, funções, fluxos, limitações, invariantes e procedimentos de
-teste.
+**Regra de precedência:** o código-fonte (`gerenciador_lycantoons.py` e
+`fila_tarefas.py`) é a implementação efetiva. Compare esta documentação com
+o código antes de qualquer alteração; se divergirem, identifique a
+divergência e não presuma que o texto descreve algo ainda existente.
 
-**Regra de precedência:** o código-fonte atual
-(`gerenciador_lycantoons.py`) é a implementação efetiva. Esta
-documentação deve ser comparada com o código antes de cada alteração. Se
-houver divergência, identifique-a; não presuma que o texto descreve uma
-funcionalidade ainda existente.
-
-# LYCANTOONS --- Documento técnico de continuidade para manutenção por IA
-
-**Esta seção:** documentação técnica incorporada ao README principal do
-repositório.\
-**Escopo:** descrever o comportamento do gerenciador Python, seu
-inicializador `.bat`, a estrutura de dados e as regras que devem ser
-preservadas em futuras alterações.\
-**Base analisada:** `gerenciador_lycantoons.py` versão 5,
-`Iniciar_Gerenciador_Lycantoons.bat` versão 3 e
-`LEIA-ME_Gerenciador_Lycantoons.txt` versão 3, disponíveis em
-11/12/2026.
-
-> Este documento descreve o código analisado. Se o código for alterado,
-> atualize esta documentação na mesma entrega. Em caso de divergência, o
-> código-fonte efetivamente fornecido pelo usuário é a fonte de verdade;
-> não presuma que esta documentação ainda representa a versão mais
-> recente.
-
-------------------------------------------------------------------------
+**Base analisada:** `gerenciador_lycantoons.py` v6 (etapas 5 a 10),
+`fila_tarefas.py`, `config.json` e `Iniciar_Gerenciador_Lycantoons.bat` v3,
+em 11/12/2026. Os testes locais de desenvolvimento não são distribuídos
+neste repositório.
 
 ## 1. Objetivo do projeto
 
-O projeto é um gerenciador local, executado no Windows pelo terminal,
-para organizar a preservação de capítulos e páginas de obras hospedadas
-no site LYCANTOONS.
-
-O programa permite:
-
-1.  Cadastrar uma obra a partir de sua URL.
-2.  Obter e armazenar o mapa de capítulos.
-3.  Consultar a API de páginas de cada capítulo.
-4.  Baixar páginas de capítulos usando uma janela visível do Microsoft
-    Edge controlada pelo Playwright.
-5.  Retomar downloads incompletos sem baixar novamente arquivos já
-    presentes e válidos.
-6.  Verificar localmente quais capítulos e páginas estão completos.
-7.  Atualizar o mapa de capítulos.
-8.  Manter um catálogo local de obras.
-9.  Importar pastas existentes que já contenham mapas locais válidos.
-10. Listar as obras cadastradas e abrir pastas da biblioteca.
-
-O projeto não é um navegador genérico, não é um leitor online e não
-possui interface gráfica própria. A interface é um menu textual no
-terminal.
+Gerenciador local, executado no Windows pelo terminal, para organizar a
+preservação de capítulos e páginas de obras do LYCANTOONS: cadastro por
+URL, mapa de capítulos, consulta da API de páginas, download pelo Edge
+visível (Playwright), retomada idempotente, verificação e reconciliação
+locais, limites de consumo, bloqueio persistente e fila de tarefas. Não é um
+navegador genérico, nem um leitor online, nem tem interface gráfica.
 
 ## 2. Arquivos do projeto
 
-### `gerenciador_lycantoons.py`
+  Arquivo                                   Papel
+  ----------------------------------------- ----------------------------------------------------
+  `gerenciador_lycantoons.py`               Programa principal: menus, catálogo, mapa, API, download, validação, controladores
+  `fila_tarefas.py`                         Fila local persistente; **não faz rede**
+  `config.json`                             Parâmetros validados (ritmo, retry, timeouts, limites, logs)
+  `Iniciar_Gerenciador_Lycantoons.bat`      Inicializador: UTF-8, `cd /d "%~dp0"`, `python gerenciador_lycantoons.py`, `pause`
+  `requirements.txt`                        Dependências Python (`requests`, `playwright`)
+  `catalogo.json`                           Lista JSON de obras (gerado)
+  `session_state.json`                      Estado do Circuit Breaker
+  `quota_state.json`                        Estado do orçamento de capítulos
+  `fila_tarefas.json`                       Estado da fila
+  `logs/lycantoons.log`                     Log JSONL rotativo
 
-É o programa principal. Contém a interface de menus, leitura e gravação
-do catálogo, extração do mapa de capítulos, comunicação com a API,
-download das páginas, verificação dos arquivos e tratamento de erros.
-
-### `Iniciar_Gerenciador_Lycantoons.bat`
-
-Inicializador do Windows. Seu comportamento atual é:
-
-1.  Desativa a exibição de comandos (`@echo off`).
-2.  Configura o terminal para UTF-8 (`chcp 65001`).
-3.  Muda o diretório de trabalho para a pasta onde o próprio `.bat` está
-    (`cd /d "%~dp0"`).
-4.  Executa `python gerenciador_lycantoons.py`.
-5.  Informa se o processo terminou com erro.
-6.  Executa `pause` para manter a janela aberta.
-
-O `.bat` não contém a lógica de download. Não duplique nele
-funcionalidades que pertencem ao Python.
-
-### `LEIA-ME_Gerenciador_Lycantoons.txt`
-
-É um guia curto de instalação e uso. Não substitui este documento
-técnico: não descreve em profundidade as funções, o formato dos dados,
-as regras de retomada, as invariantes nem os procedimentos de
-manutenção.
-
-### `catalogo.json`
-
-Arquivo criado automaticamente na raiz da biblioteca. Armazena uma lista
-JSON com os metadados das obras cadastradas. Não deve ser editado
-manualmente sem compreender o formato e fazer uma cópia de segurança.
-
-### Arquivos por obra
-
-Cada obra possui sua própria pasta, diretamente dentro da pasta da
-biblioteca.
-
-------------------------------------------------------------------------
+O `.bat` não contém lógica de download; não duplique nele funções do Python.
 
 ## 3. Ambiente e dependências
 
-**Sistema-alvo:** Windows, com Python 3 instalado e acessível pelo
-comando `python`.
+Python 3, Windows. Dependências: `requests` (consulta do mapa) e
+`playwright` (API de páginas e imagens, `channel="msedge"`,
+`headless=False`). Biblioteca padrão usada: `hashlib`, `json`, `re`, `sys`,
+`time`, `shutil`, `logging` (`RotatingFileHandler`), `datetime`,
+`email.utils`, `pathlib`, `urllib.parse`; `fila_tarefas.py` usa também `os`,
+`tempfile` e `uuid`. Se `playwright` não estiver instalado, o menu e as
+funções locais funcionam, e o download é recusado com mensagem de
+instalação. Não substitua o Edge por outro navegador sem decisão explícita.
 
-**Dependências Python:**
-
--   `requests`: requisições HTTP usadas para consultar a página da obra.
--   `playwright`: automação do navegador para consultar a API e abrir as
-    URLs das imagens.
-
-Módulos usados da biblioteca padrão:
-
--   `hashlib`, `json`, `re`, `sys`, `time`, `random`, `shutil`
--   `datetime`, `pathlib`, `urllib.parse`
-
-Instalação documentada:
-
-``` powershell
-python -m pip install requests playwright
-```
-
-O código inicia o Playwright com `channel="msedge"` e `headless=False`.
-Portanto, depende de uma instalação funcional do Microsoft Edge. Não
-substitua silenciosamente o Edge por outro navegador: isso altera o
-ambiente de execução e deve ser tratado como mudança explícita.
-
-O código tenta importar `sync_playwright`. Se Playwright não estiver
-instalado, o programa ainda pode abrir o menu e executar algumas funções
-locais, mas o download é interrompido com uma mensagem de instalação.
-
-------------------------------------------------------------------------
-
-## 4. Caminhos e organização da biblioteca
-
-O diretório-base é calculado dinamicamente:
+## 4. Inicialização e caminhos
 
 ``` python
 BASE = Path(__file__).resolve().parent
 ROOT = BASE
-CATALOGO = ROOT / "catalogo.json"
+CATALOGO, FILA_PATH, CONFIG_PATH = ROOT/"catalogo.json", ROOT/"fila_tarefas.json", ROOT/"config.json"
 ```
 
-Consequência: a biblioteca é a própria pasta que contém
-`gerenciador_lycantoons.py`. O programa não depende de um caminho
-absoluto fixo como `C:\Users\Admin\Documents\Manhwas`.
+A biblioteca é a pasta do script. **Efeitos colaterais na importação do
+módulo:** carrega/cria `config.json`, configura o logger (cria `logs/`),
+emite o evento `program_initialized` e instancia `DAILY_BUDGET`
+(`quota_state.json`) e `REQUEST_CONTROLLER` (`session_state.json`). Testes
+que importam o módulo devem isolar o diretório (ver seção 18).
 
-Estrutura esperada:
+## 5. Configuração (`carregar_config`)
 
-``` text
-Manhwas/
-├── gerenciador_lycantoons.py
-├── Iniciar_Gerenciador_Lycantoons.bat
-├── LEIA-ME_Gerenciador_Lycantoons.txt
-├── DOCUMENTACAO_TECNICA_IA_LYCANTOONS.md
-├── catalogo.json
-├── Nome_da_Obra_slug/
-│   ├── capitulos.json
-│   ├── ids.json
-│   ├── api_cache/
-│   ├── 001/
-│   │   ├── 0001.avif
-│   │   ├── 0002.avif
-│   │   ├── manifesto.jsonl
-│   │   └── .ok
-│   ├── 002/
-│   └── falhas.txt
-└── Outra_Obra_slug/
-```
+`DEFAULT_CONFIG` define as seis seções (`requests`, `retry`, `timeouts`,
+`download`, `limits`, `logging`). `_validar_config` exige exatamente essas
+seções e chaves, tipos corretos, nenhum valor negativo e limites/tentativas
+maiores que zero. Arquivo ausente: grava os padrões. Arquivo ilegível ou
+inválido: `RuntimeError` e nenhuma requisição é iniciada (não há padrão
+silencioso).
 
-Os nomes e a quantidade de capítulos/páginas variam. A pasta `api_cache`
-só aparece quando respostas da API são armazenadas. `falhas.txt` só
-aparece quando ocorrem erros durante tentativas de download.
+## 6. RequestController e Circuit Breaker
 
-**Regra importante:** não mover a pasta do script isoladamente sem
-considerar que `ROOT` acompanha a localização do script. Mover o script
-muda a raiz usada para o catálogo e para as obras. Antes de alterar essa
-regra, planeje uma migração compatível.
+Todas as requisições externas (mapa, API, imagens) passam por
+`REQUEST_CONTROLLER`.
 
-------------------------------------------------------------------------
+-   `execute(label, operation)`: chama `ensure_allowed()`, respeita o
+    intervalo mínimo global (`min_interval_seconds`), executa **uma**
+    tentativa, registra duração/status e, se o status estiver em
+    `BLOCK_STATUSES = {403, 429, 503}`, chama `activate_block` e levanta
+    `SiteBlockedError`.
+-   `execute_with_retry(...)`: repete somente exceções listadas em
+    `retryable_exceptions` (`requests` ConnectionError/Timeout e timeout do
+    Playwright) e respostas HTTP `RETRYABLE_HTTP_STATUSES = {500, 502,
+    504}`, com atraso exponencial limitado (`base * 2^(n-1)`, teto
+    `max_delay`) e respeitando `Retry-After` (segundos ou data HTTP).
+    `SiteBlockedError` e `PersistentBlockError` nunca são repetidos.
+-   `block_state()` lê `session_state.json` a cada operação. Estado
+    ilegível levanta `PersistentBlockError` (**falha fechada**).
+-   `activate_block` grava o estado de forma atômica (`.tmp` + `replace`)
+    **antes** de devolver o controle; `clear_block` apenas registra a
+    liberação manual (`blocked: false`, com status e data anteriores) e não
+    testa o servidor.
+-   O docstring da classe diz "não faz retries"; isso refere-se a `execute`.
+    O retry existe em `execute_with_retry`.
 
-## 5. Catálogo de obras (`catalogo.json`)
-
-O catálogo é uma lista JSON. Cada item representa uma obra e pode conter
-campos como:
+Formato do estado bloqueado:
 
 ``` json
-{
-  "id": "24",
-  "slug": "necromante-catastrofico",
-  "nome": "Necromante Catastrófico",
-  "url": "https://lycantoons.com/series/necromante-catastrofico",
-  "pasta": "necromante_catastrofico",
-  "diretorio": "C:\\caminho\\para\\Manhwas\\necromante_catastrofico",
-  "adicionada_em": "data/hora ISO 8601",
-  "origem_importacao": "mapa local existente"
-}
+{"blocked": true, "http_status": 403, "request_label": "api_capitulo",
+ "blocked_at_utc": "...", "reason": "Servidor respondeu HTTP 403."}
 ```
 
-O exemplo é ilustrativo; não significa que todos os campos estarão
-presentes em todas as obras antigas.
+## 7. Orçamento de capítulos (`DailyChapterBudget`)
 
-O campo `pasta` identifica a pasta da obra dentro da raiz. O campo
-`diretorio` é normalizado durante o carregamento para apontar para
-`ROOT / pasta`.
-
-A gravação usa um arquivo temporário `catalogo.tmp` e depois substitui
-`catalogo.json`, reduzindo o risco de deixar o catálogo parcialmente
-gravado.
-
-Se o JSON estiver inválido, o programa exibe um aviso e interrompe o
-carregamento em vez de sobrescrever automaticamente o catálogo
-corrompido. **Preservar o catálogo em caso de erro é comportamento
-intencional.**
-
-A deduplicação na importação considera `slug` e `id`. Tenha cuidado ao
-mudar essa regra: IDs provisórios locais e IDs oficiais podem ser
-diferentes.
-
-------------------------------------------------------------------------
-
-## 6. Importação de obras locais existentes
-
-Na inicialização, `carregar_catalogo()`:
-
-1.  Cria a raiz, se necessário.
-2.  Lê `catalogo.json`, caso exista.
-3.  Corrige o campo `diretorio` de cada obra para `ROOT / pasta`.
-4.  Examina as subpastas diretas da raiz por meio de
-    `descobrir_obras_locais()`.
-5.  Considera uma pasta candidata quando contém `capitulos.json` e
-    `ids.json`.
-6.  Valida se `capitulos.json` é uma lista não vazia de objetos com `id`
-    e `numero`, e se `ids.json` é um objeto JSON.
-7.  Cadastra as obras ainda não reconhecidas, sem mover ou apagar os
-    arquivos existentes.
-8.  Salva o catálogo quando encontra novas obras.
-
-Existe um dicionário de reconhecimento explícito para
-`necromante_catastrofico`, que associa essa pasta a:
-
--   Nome: `Necromante Catastrófico`
--   Slug: `necromante-catastrofico`
--   ID: `24`
-
-Para pastas não conhecidas, o programa gera nome e slug aproximados a
-partir do nome da pasta e usa um ID provisório no formato
-`local:<slug>`. A atualização do mapa pode substituir esse ID provisório
-pelo ID oficial retornado pelo site, desde que a validação prevista no
-código seja satisfeita.
-
-**Limitação atual:** a descoberta examina apenas subpastas diretas de
-`ROOT`, não procura recursivamente em toda a unidade ou em `Documents`.
-
-Também existe uma rotina de migração legada que procura determinados
-locais antigos em `Documents`. Ela pode mover arquivos se o usuário
-confirmar. Não amplie operações de movimentação automática sem
-confirmação explícita e sem verificar conflitos.
-
-------------------------------------------------------------------------
-
-## 7. Interface e menus
-
-### Menu principal
-
-  ---------------------------------------------------------------------
-  Opção                              Comportamento
-  ---------------------------------- ----------------------------------
-  1\. Adicionar nova obra pelo link  Solicita URL, obtém o mapa e cria
-                                     o cadastro/pasta da obra.
-
-  2\. Continuar / gerenciar uma obra Abre a seleção de obra e o menu
-                                     específico dela.
-
-  3\. Verificar todas as obras       Executa verificação local resumida
-                                     para cada obra cadastrada.
-
-  4\. Abrir pasta da biblioteca      Abre `ROOT` no Explorador de
-                                     Arquivos do Windows.
-
-  5\. Listar obras cadastradas       Mostra os nomes das obras e o
-                                     total cadastrado.
-
-  0\. Sair                           Encerra o programa.
-  ---------------------------------------------------------------------
-
-### Menu de uma obra
-
-  ---------------------------------------------------------------------
-  Opção                              Comportamento
-  ---------------------------------- ----------------------------------
-  1\. Continuar / iniciar download   Executa o fluxo de download e
-                                     retomada.
-
-  2\. Verificar capítulos e páginas  Faz a auditoria local da obra.
-  baixadas                           
-
-  3\. Atualizar lista de capítulos   Obtém novamente o mapa e grava
-  no site                            `capitulos.json` e `ids.json`.
-
-  4\. Abrir pasta da obra            Abre a pasta da obra no
-                                     Explorador.
-
-  5\. Remover obra do catálogo       Remove apenas o cadastro; preserva
-                                     os arquivos da obra.
-
-  0\. Voltar                         Retorna ao menu anterior.
-  ---------------------------------------------------------------------
-
-A opção 5 do menu principal é diferente da opção 5 do menu da obra. A
-primeira lista nomes; a segunda remove o cadastro sem apagar os dados.
-
-------------------------------------------------------------------------
-
-## 8. Cadastro de uma nova obra
-
-O usuário fornece uma URL de série do LYCANTOONS. `normalizar_link()`:
-
--   Aceita `http` ou `https`.
--   Aceita os hosts `lycantoons.com` e `www.lycantoons.com`.
--   Exige caminho no formato `/series/SLUG` ou `/series/SLUG/...`.
--   Extrai o slug e normaliza a consulta para a página `/series/SLUG/1`.
-
-`obter_mapa()` tenta obter o HTML com `requests`. Se o site responder
-com HTTP 403, 429 ou 503, o código trata como acesso recusado/desafio e
-não tenta contornar o bloqueio.
-
-Se não conseguir extrair o mapa do HTML online, solicita opcionalmente o
-caminho de um arquivo HTML que o usuário tenha salvo manualmente pelo
-navegador.
-
-`extrair_series()` procura os dados serializados pelo Next.js, localiza
-`seriesData`, decodifica o objeto JSON e valida os campos essenciais
-`id` e `capitulos`. Os capítulos são ordenados pelo campo `numero`.
-
-Após o mapa ser obtido, o programa verifica se a obra já está cadastrada
-por ID ou slug, cria uma pasta com nome seguro e grava:
-
--   `capitulos.json`: lista de capítulos retornada pelo site.
--   `ids.json`: relação entre número do capítulo e ID da API.
-
-O catálogo recebe os metadados da obra, mas não armazena a lista inteira
-de capítulos dentro dele.
-
-**Fragilidade conhecida:** a extração depende da estrutura interna do
-HTML/Next.js e do nome/caminho de `seriesData`. Se o site mudar sua
-implementação, será necessário adaptar e testar `extrair_series()`.
-
-------------------------------------------------------------------------
-
-## 9. Mapa de capítulos e arquivos JSON
-
-### `capitulos.json`
-
-É a lista de objetos de capítulo obtida do `seriesData.capitulos`. O
-código usa pelo menos os campos:
-
--   `id`: identificador do capítulo usado no endpoint da API.
--   `numero`: número do capítulo.
--   `pageCount`: quantidade esperada de páginas, quando fornecida.
-
-Outros campos recebidos do site podem permanecer no JSON.
-
-### `ids.json`
-
-É um dicionário que relaciona o número do capítulo ao ID:
+Persistido em `quota_state.json`:
 
 ``` json
-{
-  "1": 479,
-  "2": 480
-}
+{"date": "2026-12-11", "reserved": ["24:479"],
+ "events": [{"key": "24:479", "at": "2026-12-11T10:00:00-03:00"}]}
 ```
 
-O exemplo é ilustrativo. A numeração pode incluir capítulos decimais; a
-função `chave()` normaliza números inteiros para inteiros e mantém
-valores fracionários.
+`reserve(work_id, chapter_id)` usa a chave `"work_id:chapter_id"`. Se a
+chave já consta em `reserved` no dia, devolve o snapshot sem nova reserva.
+Levanta `DailyLimitReached` (limite diário) ou `RollingWindowLimitReached`
+(janela móvel, com horário estimado da próxima vaga). A janela usa
+timestamps absolutos e atravessa a meia-noite; o diário usa a data local e
+reinicia ao mudar a data. Proteções: horário sem fuso, evento com
+timestamp futuro (>60 s) ou estrutura inválida bloqueiam os downloads.
+Migração conservadora do formato da etapa 5: reservas sem timestamp são
+tratadas como feitas no momento da migração.
 
-### Atualização do mapa
+## 8. Logs estruturados
 
-A opção de atualização consulta novamente a URL da obra, valida o ID da
-série e grava os dois arquivos de mapa. Para obras com ID provisório
-`local:...`, a atualização pode estabelecer o ID oficial. Para uma obra
-já associada a ID oficial, o código exige correspondência com o ID
-retornado; caso contrário, cancela a atualização.
+`configurar_logging` cria `logs/lycantoons.log` com `RotatingFileHandler`
+e `JsonLineFormatter`. Campos de contexto permitidos por lista explícita
+(`ALLOWED_CONTEXT`): `work_id`, `work_name`, `chapter_id`,
+`chapter_number`, `operation`, `http_status`, `attempt`, `duration_ms`,
+`error_type`, `pages_total`, `pages_downloaded`, `daily_used`,
+`daily_limit`, `window_used`, `window_limit`, `wait_seconds`,
+`request_label`. URLs, cookies, cabeçalhos e conteúdo **não** são logados.
+Eventos: `program_initialized`, `program_terminated`, `request_finished`,
+`request_failed`, `retry_scheduled`, `circuit_breaker_activated`,
+`circuit_breaker_released`, `chapter_reserved`, `daily_budget_reached`,
+`rolling_window_limit_reached`, `download_session_started/finished`,
+`chapter_started/completed/incomplete/failed`,
+`local_reconciliation_applied`. Se o log não puder ser inicializado, o
+programa aborta antes de qualquer operação externa.
 
-**Risco que deve ser considerado em futuras mudanças:** atualizar o mapa
-substitui os arquivos `capitulos.json` e `ids.json` existentes. Não
-altere esse comportamento sem decidir como preservar capítulos
-removidos, metadados locais ou histórico. Idealmente, faça backup antes
-de uma atualização destrutiva.
+## 9. Catálogo e importação de obras locais
 
-------------------------------------------------------------------------
+`catalogo.json` é uma lista JSON de obras (`id`, `slug`, `nome`, `url`,
+`pasta`, `diretorio`, `adicionada_em`, `origem_importacao` opcional).
+`diretorio` é recalculado como `ROOT / pasta` ao carregar. A gravação usa
+`catalogo.tmp` + `replace`. JSON inválido interrompe o carregamento sem
+sobrescrever (comportamento intencional).
 
-## 10. API e cache
+`descobrir_obras_locais()` examina apenas subpastas diretas de `ROOT` com
+`capitulos.json` (lista não vazia de objetos com `id` e `numero`) e
+`ids.json` (objeto). Há reconhecimento explícito da pasta
+`necromante_catastrofico` (slug `necromante-catastrofico`, id `24`); as
+demais recebem ID provisório `local:<slug>`. A deduplicação considera
+`slug` e `id`. `migrar_estrutura_antiga()` (rotina legada, com confirmação
+`s/N`) pode mover pastas de `Documents`; nunca sobrescreve destino
+existente.
 
-Endpoint configurado:
+## 10. Mapa de capítulos e API
 
-``` text
-https://lycantoons.com/api/chapters/{id}/view-pages
-```
+`normalizar_link` aceita `http(s)` e os hosts `lycantoons.com` /
+`www.lycantoons.com`, com caminho `/series/SLUG[...]`, e consulta
+`/series/SLUG/1`. `obter_mapa` usa `requests` via
+`execute_with_retry("mapa_da_obra")`; 403/429/503 levantam
+`DesafioCloudflare`; se a extração falhar, pede um HTML salvo manualmente.
+`extrair_series` lê os blocos `self.__next_f.push([1,"..."])`, localiza
+`"seriesData":` e valida `id` e `capitulos` (**dependência frágil** da
+estrutura interna do Next.js). `atualizar_mapa` exige ID igual ao
+cadastrado (ou provisório `local:`) e regrava `capitulos.json` e
+`ids.json`.
 
-Para cada capítulo, o código consulta a API usando o ID do capítulo. A
-resposta deve ser um objeto JSON com uma lista não vazia chamada
-`pages`.
+API: `https://lycantoons.com/api/chapters/{id}/view-pages`, consultada pelo
+Edge (`page.goto`) via `execute_with_retry("api_capitulo")`. Exige HTTP 200
+e `Content-Type` JSON; a resposta deve conter `pages` (lista não vazia) e é
+gravada em `api_cache/<chapter_id>.json`. O cache é reutilizado
+indefinidamente.
 
-O retorno é salvo em:
+## 11. Validação, quarentena e reconciliação
 
-``` text
-<obra>/api_cache/<chapter_id>.json
-```
+-   `detectar_ext`: assinatura binária (JPG, PNG, WebP, AVIF, GIF).
+-   `validar_arquivo_pagina(pasta, indice, manifesto)`: exige exatamente um
+    arquivo para a página, assinatura reconhecida compatível com a
+    extensão, tamanho >= 500 bytes e, se o manifesto tiver o registro, nome
+    e SHA-256 coincidentes.
+-   `carregar_manifesto_indice`: lê o JSONL tolerando linhas inválidas e
+    mantendo o último registro por página.
+-   `capitulo_completo_local`: sem `.part` pendente e todas as páginas
+    válidas.
+-   `_mover_para_quarentena`: move para `quarentena/` com sufixo de data e
+    `.suspeito`, sem sobrescrever.
+-   `reconciliar_capitulo/obra(aplicar=False)`: auditoria somente leitura
+    por padrão; com `aplicar=True` move suspeitos/`.part`, cria ou remove
+    `.ok`. Capítulos sem contagem esperada são listados como "sem contagem".
+    Nunca apaga conteúdo nem altera o manifesto.
+-   `verificar_obra` usa a mesma validação (lê cada arquivo inteiro; pode
+    ser lenta em bibliotecas grandes).
 
-Quando o cache existe, o programa o reutiliza e não consulta novamente a
-API para aquele capítulo. Isso reduz requisições e permite retomar
-operações com dados já obtidos.
+## 12. Download (`baixar_obra`)
 
-A função `api_dados()` valida a estrutura mínima da resposta antes de
-devolver a lista de URLs.
+Retorna um dicionário `{"status", "chapters", "errors", "pages_downloaded"}`
+com `status` em `completed`, `failed`, `paused_limit` ou `blocked`.
 
-Não assuma que o cache é atualizado automaticamente. Se o conteúdo
-remoto mudar, o cache existente pode continuar sendo usado. Uma eventual
-função de limpar/renovar cache deve ser explícita, seletiva e
-documentada.
+Fluxo por capítulo: (1) pula se `.ok` + validação completa; (2) remove `.ok`
+inconsistente; (3) `DAILY_BUDGET.reserve` (limite atingido => `paused_limit`
+e para); (4) `api_dados`; (5) para cada página: valida, move `.part` e
+arquivo inválido para quarentena, abre a URL no Edge via
+`execute_with_retry("imagem_capitulo")`, exige 200 + `image/*` + assinatura
++ >= 500 bytes, grava `.part` e renomeia, registra no manifesto
+(`pagina`, `url_origem`, `arquivo`, `bytes`, `sha256`, `coletado_em_utc`,
+`metodo_coleta`), imprime a confirmação clássica e aplica
+`download.page_interval_seconds`; (6) revalida o capítulo e cria `.ok`;
+(7) aplica `download.chapter_interval_seconds`.
 
-------------------------------------------------------------------------
+Erros por capítulo vão para o terminal, para `falhas.txt` e para o log. O
+download **encerra** (`blocked`) quando a exceção é `SiteBlockedError`,
+`PersistentBlockError` ou a mensagem contém `HTTP 403`, `HTTP 429`,
+`HTTP 503` ou `Content-Type` (esta última ocorre quando a API não devolve
+JSON). Outras falhas de um capítulo (por exemplo, resposta de imagem
+inválida ou HTTP 5xx após as retentativas) são registradas e o processo
+segue para o próximo capítulo. O `finally` fecha o navegador e o
+Playwright.
 
-## 11. Download das páginas
+A confirmação `OK` só é impressa depois de validar a imagem, gravar o
+arquivo e registrar o manifesto.
 
-`baixar_obra()` percorre os capítulos ordenados do mapa local.
+## 13. Painel de progresso (`DownloadProgress`)
 
-Fluxo por capítulo:
+Linha única atualizada com `\r`: `[pos/total] Cap. N | Páginas a/b |
+Velocidade X pág/min | Decorrido | ETA capítulo | estado | dia u/l | 6h
+u/l`. A velocidade usa só páginas baixadas na sessão; o ETA usa a taxa do
+capítulo atual (o total de páginas só é conhecido após a consulta da API).
+O painel é atualizado em linha separada e não substitui a confirmação
+clássica de cada página.
 
-1.  Cria a pasta do capítulo, usando `pasta_cap()`. Exemplos: `001`,
-    `002`, `010`.
-2.  Se existir `.ok`, verifica se as páginas esperadas ainda estão
-    presentes. Se estiverem, pula o capítulo.
-3.  Se `.ok` existir, mas houver página faltante, remove o marcador
-    `.ok` e retoma o capítulo.
-4.  Obtém as URLs pela API ou pelo cache.
-5.  Para cada página, verifica se já existe um arquivo válido com o
-    índice esperado.
-6.  Se a página já existir, pula o download.
-7.  Caso contrário, abre a URL no Microsoft Edge por Playwright.
-8.  Exige resposta HTTP 200 e `Content-Type` iniciado por `image/`.
-9.  Lê o corpo da resposta e valida assinatura/formato da imagem.
-10. Grava primeiro em `.part` e depois renomeia para a extensão
-    detectada.
-11. Acrescenta um registro ao `manifesto.jsonl`.
-12. Ao final, confere se todas as páginas esperadas existem; se sim,
-    cria `.ok`.
+## 14. Fila de tarefas (`fila_tarefas.py` e `menu_fila`)
 
-Extensões reconhecidas pela assinatura binária: JPG, PNG, WebP, AVIF e
-GIF.
+Formato: `{"version": 1, "updated_at", "tasks": [...]}`; cada tarefa tem
+`id` (12 hex), `work_id`, `slug`, `work_name`, `mode`
+(`obra_inteira`/`intervalo`), `start`, `end` (strings), `status`,
+`created_at`, `updated_at`, `last_result`. `carregar_fila` valida a
+estrutura (arquivo inválido é preservado, com `ValueError`) e converte
+`running` em `interrupted`. `salvar_fila` grava por arquivo temporário +
+`fsync` + `os.replace`. `tarefas_pendentes` = `pending`, `interrupted`,
+`paused_limit`. `filtrar_capitulos_intervalo` aplica o intervalo inclusivo
+numérico (inicial <= final) sobre o mapa local.
 
-A validação também exige corpo com pelo menos 500 bytes. Não remova
-validações de conteúdo sem substituí-las por validações equivalentes:
-uma resposta HTML de erro não deve ser salva como imagem.
+Execução (`EXECUTAR`): para cada tarefa pendente localiza a obra por `id`
+ou `slug` (ausente => `failed`, `work_not_in_catalog`), marca `running`,
+chama `baixar_obra(obra, intervalo)` e grava o resultado; `blocked` vira
+`interrupted`. Depois de cada tarefa, a fila para se houver bloqueio
+persistente ou `paused_limit`. `KeyboardInterrupt` grava `interrupted` e
+propaga. Sem paralelismo e sem múltiplas instâncias do Edge.
 
-O código usa pausas aleatórias entre páginas e capítulos. Essas pausas
-são apenas espaçamento de requisições; **não garantem acesso nem evitam
-bloqueios**.
+## 15. Tratamento de bloqueios e limites de acesso
 
-### Arquivos de controle por capítulo
+O código atual **não implementa**: bypass de Cloudflare, resolução ou
+contorno de CAPTCHA, falsificação de fingerprint, extração ou reutilização
+de cookies/tokens de sessão, rotação de IP ou de proxies, técnicas stealth,
+nem endpoints privados além do documentado no código. Em HTTP 403, 429,
+503, resposta inesperada ou desafio de acesso a operação deve parar e o
+bloqueio ser persistido. A orientação é solicitar ao administrador do site
+um método de acesso autorizado, uma liberação específica ou uma exportação
+oficial. Não introduza mecanismos de evasão. As pausas e os limites são
+espaçamento de carga, não garantia de acesso.
 
--   `.ok`: marcador de que o capítulo foi concluído e verificado pelo
-    fluxo de download.
--   `manifesto.jsonl`: histórico de páginas gravadas, com índice, URL de
-    origem, nome do arquivo, tamanho, SHA-256, data UTC e método de
-    coleta.
--   `*.part`: arquivo temporário durante a gravação; não deve ser
-    considerado página concluída.
--   `0001.avif`, `0002.jpg` etc.: páginas baixadas. A extensão depende
-    do conteúdo real.
-
-O manifesto é acrescentado linha a linha. Ele é um registro auxiliar; a
-retomada verifica principalmente a presença dos arquivos de imagem e o
-marcador `.ok`.
-
-------------------------------------------------------------------------
-
-## 12. Retomada e interrupção
-
-A retomada é baseada nos arquivos já presentes:
-
--   Páginas existentes e com tamanho maior que zero são consideradas
-    presentes.
--   Páginas faltantes são baixadas novamente.
--   Capítulos com `.ok` e todas as páginas esperadas são ignorados.
--   Capítulos incompletos são reprocessados.
--   `Ctrl+C` interrompe a execução; o bloco `finally` fecha o navegador
-    e encerra o Playwright.
--   Na próxima execução, o programa verifica novamente os arquivos
-    locais.
-
-Não prometa retomada perfeita em qualquer ponto de falha. Por exemplo,
-uma interrupção entre a gravação da imagem e a gravação do manifesto
-pode deixar a imagem no disco sem a linha correspondente no manifesto. A
-imagem pode ainda ser reconhecida pela rotina de retomada.
-
-------------------------------------------------------------------------
-
-## 13. Verificação local
-
-`verificar_obra()` não inicia downloads. Ela compara o mapa local com as
-imagens presentes em cada pasta.
-
-A quantidade esperada vem primeiro de `pageCount` em `capitulos.json`;
-se esse campo não estiver disponível, tenta inferir a quantidade pelo
-cache da API.
-
-Para cada página esperada, procura um arquivo com o índice
-correspondente e extensão reconhecida. O relatório apresenta:
-
--   capítulos completos;
--   capítulos incompletos;
--   capítulos sem contagem de páginas;
--   páginas encontradas;
--   páginas faltantes;
--   detalhamento de capítulos incompletos, quando solicitado.
-
-A verificação é local e depende da qualidade do mapa/cache. Ela não
-confirma se o conteúdo remoto continua disponível nem se uma imagem
-local é visualmente correta. A checagem de presença/tamanho não equivale
-a validação criptográfica de todos os arquivos.
-
-A opção 3 do menu principal chama a verificação resumida para todas as
-obras. A opção 2 do menu da obra mostra o detalhamento.
-
-------------------------------------------------------------------------
-
-## 14. Tratamento de erros e arquivos de falha
-
-Erros por capítulo são exibidos no terminal e acrescentados a:
-
-``` text
-<obra>/falhas.txt
-```
-
-O programa interrompe o restante do processo quando identifica certos
-status de acesso recusado ou respostas inesperadas, para evitar
-continuar fazendo requisições sem sucesso.
-
-O tratamento de exceções no menu permite retornar à interface sem
-encerrar imediatamente todo o gerenciador. `KeyboardInterrupt` é tratado
-separadamente.
-
-Não silencie exceções relevantes. Mensagens de erro precisam identificar
-a etapa (mapa, API, imagem, JSON, caminho, navegador) e preservar
-informações úteis para diagnóstico.
-
-------------------------------------------------------------------------
-
-## 15. Regras de integridade: o que futuras alterações NÃO devem quebrar
+## 16. Regras de integridade: o que futuras alterações NÃO devem quebrar
 
 1.  **Preservar arquivos existentes.** Nunca apagar ou sobrescrever
-    imagens baixadas durante uma atualização comum.
-2.  **Não mover pastas automaticamente.** Operações de migração devem
-    solicitar confirmação e verificar conflitos.
-3.  **Não sobrescrever catálogo inválido.** Fazer backup e informar o
-    erro.
-4.  **Manter retomada idempotente.** Executar o download novamente não
-    deve duplicar páginas nem baixar novamente arquivos válidos.
-5.  **Manter o cache por capítulo.** Não consultar repetidamente a API
-    se houver cache válido, salvo quando o usuário solicitar
-    atualização.
-6.  **Manter a validação binária das imagens.** Não salvar respostas
-    HTML/JSON como páginas.
-7.  **Manter o `.ok` coerente.** Só marcar capítulo como completo quando
-    todas as páginas esperadas estiverem presentes.
-8.  **Manter o Edge visível**, salvo decisão explícita de alterar o
-    navegador e testar a mudança.
-9. **Manter compatibilidade com obras já cadastradas.** Mudanças no
-    formato do catálogo ou nos nomes das pastas exigem migração
-    compatível.
-10. **Separar cadastro de remoção física.** Remover uma obra do catálogo
-    não deve apagar seus arquivos.
-11. **Atualizar esta documentação** sempre que menus, caminhos,
-    dependências, JSONs ou fluxos forem alterados.
+    imagens; arquivos suspeitos vão para `quarentena`.
+2.  **Não mover pastas automaticamente.** Migrações exigem confirmação e
+    verificação de conflito.
+3.  **Não sobrescrever catálogo, fila ou estado inválidos.** Informar o erro
+    e preservar o arquivo.
+4.  **Falha fechada.** `session_state.json`, `quota_state.json` e
+    `config.json` ilegíveis impedem requisições/downloads; nunca liberam
+    acesso por engano.
+5.  **Manter o Circuit Breaker.** 403/429/503 => persistir o bloqueio, não
+    repetir, não iniciar novas requisições. A liberação é manual e
+    confirmada.
+6.  **Manter os limites locais** (diário e janela móvel) e a reserva antes
+    da consulta à API. Não reduzir salvaguardas nem aumentar limites padrão
+    sem pedido explícito.
+7.  **Todas as requisições externas passam pelo `RequestController`.**
+8.  **Retomada idempotente.** Reexecutar não duplica páginas nem baixa de
+    novo arquivos válidos.
+9.  **Manter a validação binária das imagens** (assinatura, >= 500 bytes,
+    SHA-256 do manifesto quando disponível). Nunca salvar HTML/JSON como
+    página.
+10. **`.ok` coerente:** só existe com todas as páginas esperadas válidas e
+    sem `.part`.
+11. **Manter o cache da API por capítulo** e o Edge visível, salvo decisão
+    explícita.
+12. **Fila sequencial**, sem paralelismo; adicionar/listar não faz rede;
+    executar exige confirmação `EXECUTAR`.
+13. **Não registrar URLs, cookies ou conteúdo nos logs.**
+14. **Não adicionar bypass de bloqueios.**
+15. **Compatibilidade com obras já cadastradas** e separação entre remover
+    cadastro e apagar arquivos.
+16. **Atualizar esta documentação** quando menus, caminhos, JSONs,
+    dependências ou fluxos mudarem.
 
-------------------------------------------------------------------------
+## 17. Pontos técnicos conhecidos para revisão futura
 
-## 16. Pontos técnicos conhecidos para revisão futura
+-   Importar o módulo tem efeitos colaterais (cria `config.json`, `logs/`,
+    escreve `program_initialized`); testes sem isolamento poluem o log
+    real.
+-   O docstring de `RequestController` ("não faz retries") está
+    desatualizado em relação a `execute_with_retry`.
+-   Parada por texto: a decisão de encerrar o download inspeciona partes da
+    mensagem de erro (`HTTP 403/429/503`, `Content-Type`); é frágil a
+    mudanças de mensagem. Falhas como "resposta não é imagem" não contêm
+    esses textos e não encerram o processo.
+-   Um capítulo íntegro sem `.ok` consome reserva ao ser processado; a
+    reconciliação evita isso.
+-   O cache da API nunca expira; `atualizar_mapa` regrava os mapas sem
+    versionar.
+-   A descoberta de obras locais olha só subpastas diretas de `ROOT`; o
+    reconhecimento por nome é fixo para `necromante_catastrofico`.
+-   `verificar_obra` e a reconciliação leem cada arquivo inteiro.
+-   O `.bat` usa `python`; com várias instalações pode apontar para outro
+    interpretador (alternativa: `py`).
+-   Os testes locais usados no desenvolvimento (`pytest`) não são
+    distribuídos neste repositório; quem for alterar o código deve criar ou
+    obter uma suíte com diretório temporário e dados fictícios (seção 18,
+    etapa D).
 
-Estes pontos são observações do código atual, não funcionalidades
-garantidas:
+## 18. Procedimento obrigatório para uma IA fazer atualizações
 
--   A descoberta automática de obras locais verifica apenas diretórios
-    diretamente dentro de `ROOT`.
--   A importação depende da presença e da estrutura de `capitulos.json`
-    e `ids.json`.
--   A extração do mapa depende da estrutura interna do HTML serializado
-    pelo Next.js.
--   O cache da API é reutilizado indefinidamente enquanto o arquivo
-    existir; não há política de expiração.
--   A atualização do mapa grava novamente `capitulos.json` e `ids.json`;
-    considere backup/versionamento antes de mudanças.
--   A verificação considera arquivos com tamanho maior que zero e
-    extensão reconhecida; não recalcula SHA-256 nem valida todas as
-    imagens.
--   O campo `diretorio` é reconstruído a partir de `ROOT` e `pasta` ao
-    carregar o catálogo. Não dependa de caminhos externos persistentes
-    sem revisar essa regra.
--   O inicializador usa o comando `python`; em sistemas com múltiplas
-    instalações, pode apontar para um interpretador diferente daquele
-    usado para instalar as dependências.
--   Não há atualmente uma suíte automatizada de testes integrada ao
-    projeto. Futuras versões devem incluir testes locais com dados
-    simulados, sem enviar requisições reais ao site.
+**Etapa A --- Inspeção.** Leia integralmente `gerenciador_lycantoons.py`,
+`fila_tarefas.py`, `config.json`, o `.bat` e este README. Compare com o
+código e liste divergências. Explique quais arquivos serão alterados e por
+quê.
 
-------------------------------------------------------------------------
+**Etapa B --- Preservação.** Não remova funcionalidades nem altere nomes de
+arquivos, formatos JSON ou limites sem pedido. Preserve `catalogo.json`,
+`session_state.json`, `quota_state.json`, `fila_tarefas.json`, mapas,
+caches, manifestos, imagens, quarentena e logs da instalação existente;
+**nunca substitua nem apague os arquivos de estado da instalação**. Não
+adicione evasão de Cloudflare, CAPTCHA ou controles de acesso. Para mudanças
+destrutivas, exija backup e confirmação.
 
-## 17. Procedimento obrigatório para uma IA fazer atualizações
+**Etapa C --- Implementação.** Menor alteração possível, funções pequenas,
+erros tratados e informativos (sem `except: pass`), compatibilidade
+retroativa, documentação atualizada.
 
-Ao receber este documento, `gerenciador_lycantoons.py` e
-`Iniciar_Gerenciador_Lycantoons.bat`, siga este procedimento:
+**Etapa D --- Testes mínimos.** Sempre com diretório temporário e dados
+fictícios, sem requisições reais ao site e sem tocar a biblioteca real. A
+suíte não é distribuída neste repositório; o `pytest` só se aplica a quem a
+tiver localmente:
 
-### Etapa A --- Inspeção
+``` powershell
+python -m py_compile gerenciador_lycantoons.py fila_tarefas.py
+python -m pytest -q
+```
 
-1.  Leia integralmente os três arquivos fornecidos.
-2.  Trate o código Python e o `.bat` como a implementação real.
-3.  Compare a implementação com esta documentação e identifique
-    divergências.
-4.  Não presuma que uma funcionalidade descrita aqui já está
-    implementada se não estiver no código.
-5.  Antes de editar, explique brevemente quais arquivos serão alterados
-    e por quê.
+Cobrir: catálogo vazio, com uma obra, importação local, duplicidade,
+acentos/espaços em caminhos, retomada com páginas existentes e faltantes,
+verificação sem navegador, quarentena/reconciliação (nada apagado),
+Circuit Breaker (persistência e falha fechada), orçamento (relógio
+simulado, meia-noite, janela móvel, estado corrompido), retry
+(transitório vs. 403/429/503), config inválido, logs (JSONL sem URLs),
+painel, fila (estados, `running` => `interrupted`, intervalo inclusivo) e
+sintaxe do `.bat`. Isole o diretório antes de importar o módulo (seção 17).
 
-### Etapa B --- Preservação
+**Etapa E --- Entrega.** Arquivos completos alterados, README atualizado
+(duas partes), resumo objetivo das mudanças, testes realmente executados e
+resultados, e instruções de substituição sem apagar a biblioteca. Não afirme
+ter testado no Windows, no site real ou com a biblioteca real se isso não
+ocorreu.
 
-1.  Não remova funcionalidades existentes sem solicitação explícita.
-2.  Não altere caminhos, nomes de arquivos, estrutura do catálogo ou
-    formato dos mapas sem necessidade.
-3.  Preserve compatibilidade com dados existentes.
-4.  Não faça limpeza destrutiva de cache, imagens, manifestos ou pastas.
-5.  Se uma migração for inevitável, crie backup e solicite confirmação
-    para qualquer movimentação/remoção.
-6.  Não adicione técnicas de evasão de Cloudflare, CAPTCHA ou controles
-    de acesso.
+## 19. Prompt reutilizável para futuras sessões de manutenção
 
-### Etapa C --- Implementação
-
-1.  Faça a menor alteração que resolva o pedido.
-2.  Mantenha o código legível, com funções pequenas e nomes
-    consistentes.
-3.  Trate erros de entrada, rede, JSON, navegador e sistema de arquivos.
-4.  Não esconda falhas com `except: pass` ou mensagens genéricas.
-5.  Se alterar comportamento de retomada, catálogo ou arquivos, explique
-    o impacto e a estratégia de compatibilidade.
-6.  Atualize esta documentação e o README quando o comportamento de uso
-    mudar.
-
-### Etapa D --- Testes mínimos
-
-Antes de entregar:
-
--   Validar sintaxe com
-    `python -m py_compile gerenciador_lycantoons.py`.
--   Testar carregamento de catálogo vazio.
--   Testar catálogo com uma obra.
--   Testar importação de pasta local com mapas válidos.
--   Testar prevenção de cadastro duplicado.
--   Testar nomes de obras com acentos e caracteres especiais.
--   Testar caminhos com espaços.
--   Testar retomada simulada com páginas existentes e faltantes.
--   Testar verificação sem iniciar navegador.
--   Testar que erros não apagam nem sobrescrevem arquivos existentes.
--   Testar o `.bat` ou, se não houver Windows disponível, revisar sua
-    sintaxe e declarar que não foi executado no Windows.
-
-Sempre que possível, usar diretório temporário e dados fictícios. Não
-executar testes destrutivos na biblioteca real do usuário e não fazer
-downloads reais durante testes automatizados.
-
-### Etapa E --- Entrega
-
-Entregue:
-
-1.  `gerenciador_lycantoons.py` atualizado.
-2.  `Iniciar_Gerenciador_Lycantoons.bat` atualizado somente se
-    necessário.
-3.  Este README atualizado, mantendo as duas partes.
-4.  `LEIA-ME_Gerenciador_Lycantoons.txt` atualizado se instalação/uso
-    tiver mudado.
-5.  Um resumo objetivo das alterações.
-6.  Lista dos testes executados e seus resultados.
-7.  Instruções exatas para substituir os arquivos, sem apagar a
-    biblioteca ou os dados existentes.
-
-Não declare que testou no Windows, no site real ou com a biblioteca real
-se isso não ocorreu.
-
-------------------------------------------------------------------------
-
-## 18. Prompt reutilizável para futuras sessões de manutenção
-
-Use o texto abaixo ao enviar os arquivos para uma IA:
-
-> Você está mantendo o projeto LYCANTOONS Gerenciador. Leia
-> integralmente `DOCUMENTACAO_TECNICA_IA_LYCANTOONS.md`,
-> `gerenciador_lycantoons.py` e `Iniciar_Gerenciador_Lycantoons.bat`
-> antes de propor alterações.
+> Você está mantendo o projeto LYCANTOONS Gerenciador. Leia integralmente
+> `README.md`, `gerenciador_lycantoons.py`, `fila_tarefas.py`,
+> `config.json` e `Iniciar_Gerenciador_Lycantoons.bat` antes de propor
+> alterações.
 >
-> O Python é a implementação real; a documentação é o mapa arquitetural
-> e deve ser atualizada se ficar desatualizada. Preserve a estrutura da
-> biblioteca, o catálogo, os mapas, os caches, as imagens, os manifestos
-> e a capacidade de retomar downloads. Não mova, apague ou sobrescreva
-> dados existentes. Não remova funcionalidades sem autorização
-> explícita.
+> O Python é a implementação real; a documentação é o mapa arquitetural e
+> deve ser atualizada se ficar desatualizada. Preserve a estrutura da
+> biblioteca, o catálogo, os mapas, os caches, as imagens, os manifestos, a
+> quarentena, os logs e os arquivos de estado (`session_state.json`,
+> `quota_state.json`, `fila_tarefas.json`). Não mova, apague ou sobrescreva
+> dados existentes e não remova funcionalidades sem autorização explícita.
 >
-> Faça somente a alteração solicitada, com compatibilidade retroativa
-> sempre que possível. Não implemente bypass de Cloudflare, CAPTCHA,
-> autenticação ou controles de acesso. Se houver bloqueio, interrompa o
-> acesso automatizado e recomende uma via autorizada pelo administrador
-> do site.
+> Mantenha o Circuit Breaker, os limites de consumo e o intervalo mínimo
+> entre requisições; não os afrouxe. Não implemente bypass de Cloudflare,
+> CAPTCHA, autenticação ou controles de acesso. Se houver bloqueio,
+> interrompa o acesso automatizado e recomende uma via autorizada pelo
+> administrador do site.
 >
-> Antes de editar, identifique as funções e arquivos afetados. Depois,
-> valide a sintaxe, execute testes locais não destrutivos com dados
+> Faça somente a alteração solicitada, com compatibilidade retroativa.
+> Valide a sintaxe, execute testes locais não destrutivos com dados
 > simulados e atualize a documentação. Na entrega, forneça os arquivos
 > completos, explique o que mudou, informe exatamente quais testes foram
-> executados e dê instruções de substituição. Não afirme ter testado
-> algo que não foi efetivamente executado.
+> executados e dê instruções de substituição. Não afirme ter testado algo
+> que não foi efetivamente executado.
 
-------------------------------------------------------------------------
+## 20. Histórico de versão
 
-## 19. Histórico de versão
+  Data         Versão de referência               Observação
+  ------------ ---------------------------------- ------------------------------------------------
+  11/12/2026   Python v5 / BAT v3 / README v3     Base anterior: menu com listagem de obras, importação local de mapas existentes
+  11/12/2026   Python v6, etapas 1 a 4 (inferidas)  Presentes no código e sem README próprio no material: `RequestController` (intervalo mínimo, Circuit Breaker, `session_state.json`), `config.json`, menu 6 (estado de acesso)
+  11/12/2026   Python v6, etapa 5                 Orçamento diário (`quota_state.json`), reserva por capítulo, menu 7
+  11/12/2026   Python v6, etapa 6                 Limites 60/dia e 30 por janela móvel de 6h, logs JSONL rotativos, retry também na API
+  11/12/2026   Python v6, etapa 7                 Validação por assinatura/SHA-256, quarentena, reconciliação (menu da obra, opção 6)
+  11/12/2026   Python v6, etapa 8                 Painel de progresso no terminal
+  11/12/2026   Python v6, etapa 9                 Confirmação clássica `Página X/Y: obtendo no Edge... OK` restaurada; regressão (59 testes relatados)
+  11/12/2026   Python v6, etapa 10                Fila persistente (`fila_tarefas.py`), menu 8, download por intervalo
+  11/12/2026   README v4                          Consolidação das etapas 5 a 10 neste README, que passa a ser o único documento de leitura (LEIA-ME removido)
 
-  -----------------------------------------------------------------------
-  Data                    Versão de referência    Observação
-  ----------------------- ----------------------- -----------------------
-  11/12/2026              Python v5 / BAT v3 /    Base analisada para
-                          README v3               esta documentação. Menu
-                                                  principal inclui opção
-                                                  5 para listar obras.
-                                                  Importação local
-                                                  reconhece mapas
-                                                  existentes na raiz.
-
-  -----------------------------------------------------------------------
-
-**Manutenção:** acrescente uma linha a esta tabela a cada entrega
-relevante, indicando a versão real do Python e do BAT e resumindo a
-alteração.
-
-------------------------------------------------------------------------
+**Manutenção:** acrescente uma linha a cada entrega relevante, com a versão
+real do Python e do BAT e um resumo da alteração.
 
 ## Fim da documentação técnica

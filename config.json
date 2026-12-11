@@ -1,0 +1,29 @@
+{
+  "requests": {
+    "min_interval_seconds": 10.0
+  },
+  "retry": {
+    "max_attempts": 3,
+    "base_delay_seconds": 5.0,
+    "max_delay_seconds": 60.0
+  },
+  "timeouts": {
+    "http_seconds": 40,
+    "browser_navigation_ms": 60000
+  },
+  "download": {
+    "page_interval_seconds": 2.0,
+    "chapter_interval_seconds": 5.0
+  },
+  "limits": {
+    "daily_chapter_limit": 60,
+    "rolling_window_chapter_limit": 30,
+    "rolling_window_hours": 6
+  },
+  "logging": {
+    "enabled": true,
+    "directory": "logs",
+    "max_bytes": 2097152,
+    "backup_count": 5
+  }
+}
