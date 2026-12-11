@@ -276,16 +276,6 @@ CAPTCHA, autenticação ou controles de acesso. Solicite ao administrador
 do site um método de acesso autorizado, uma liberação específica ou uma
 exportação oficial.
 
-## 14. Uso responsável
-
-Utilize o programa somente para conteúdo que você tenha autorização para
-preservar e de acordo com os termos e as regras aplicáveis. A
-autorização para preservar conteúdo não significa autorização para
-contornar mecanismos técnicos de controle de acesso.
-
-O projeto não implementa bypass de Cloudflare, CAPTCHA, autenticação,
-fingerprint do navegador ou rotação de proxies para contornar bloqueios.
-
 ------------------------------------------------------------------------
 
 # PARTE II --- DOCUMENTAÇÃO TÉCNICA PARA MANUTENÇÃO POR IA
@@ -819,31 +809,7 @@ obras. A opção 2 do menu da obra mostra o detalhamento.
 
 ------------------------------------------------------------------------
 
-## 14. Tratamento de bloqueios e limites de acesso
-
-O código atual **não implementa**:
-
--   bypass de Cloudflare;
--   resolução ou contorno de CAPTCHA;
--   falsificação de fingerprint do navegador;
--   extração ou reutilização de cookies/tokens de sessão;
--   rotação de proxies para contornar bloqueios;
--   técnicas stealth para disfarçar automação;
--   exploração de endpoints privados além do endpoint documentado no
-    próprio código.
-
-Se ocorrer HTTP 403, 429, 503, resposta inesperada ou desafio de acesso,
-a operação deve parar. A orientação é solicitar ao administrador do site
-um método de acesso autorizado, uma liberação específica ou uma
-exportação oficial.
-
-Não introduza mecanismos de evasão em futuras atualizações. A
-autorização do proprietário para preservação não implica que qualquer
-método técnico de acesso seja permitido ou estável.
-
-------------------------------------------------------------------------
-
-## 15. Tratamento de erros e arquivos de falha
+## 14. Tratamento de erros e arquivos de falha
 
 Erros por capítulo são exibidos no terminal e acrescentados a:
 
@@ -865,7 +831,7 @@ informações úteis para diagnóstico.
 
 ------------------------------------------------------------------------
 
-## 16. Regras de integridade: o que futuras alterações NÃO devem quebrar
+## 15. Regras de integridade: o que futuras alterações NÃO devem quebrar
 
 1.  **Preservar arquivos existentes.** Nunca apagar ou sobrescrever
     imagens baixadas durante uma atualização comum.
@@ -884,19 +850,17 @@ informações úteis para diagnóstico.
     todas as páginas esperadas estiverem presentes.
 8.  **Manter o Edge visível**, salvo decisão explícita de alterar o
     navegador e testar a mudança.
-9.  **Não adicionar bypass de bloqueios.** Interromper em caso de recusa
-    e orientar contato com o administrador.
-10. **Manter compatibilidade com obras já cadastradas.** Mudanças no
+9. **Manter compatibilidade com obras já cadastradas.** Mudanças no
     formato do catálogo ou nos nomes das pastas exigem migração
     compatível.
-11. **Separar cadastro de remoção física.** Remover uma obra do catálogo
+10. **Separar cadastro de remoção física.** Remover uma obra do catálogo
     não deve apagar seus arquivos.
-12. **Atualizar esta documentação** sempre que menus, caminhos,
+11. **Atualizar esta documentação** sempre que menus, caminhos,
     dependências, JSONs ou fluxos forem alterados.
 
 ------------------------------------------------------------------------
 
-## 17. Pontos técnicos conhecidos para revisão futura
+## 16. Pontos técnicos conhecidos para revisão futura
 
 Estes pontos são observações do código atual, não funcionalidades
 garantidas:
@@ -926,7 +890,7 @@ garantidas:
 
 ------------------------------------------------------------------------
 
-## 18. Procedimento obrigatório para uma IA fazer atualizações
+## 17. Procedimento obrigatório para uma IA fazer atualizações
 
 Ao receber este documento, `gerenciador_lycantoons.py` e
 `Iniciar_Gerenciador_Lycantoons.bat`, siga este procedimento:
@@ -1008,7 +972,7 @@ se isso não ocorreu.
 
 ------------------------------------------------------------------------
 
-## 19. Prompt reutilizável para futuras sessões de manutenção
+## 18. Prompt reutilizável para futuras sessões de manutenção
 
 Use o texto abaixo ao enviar os arquivos para uma IA:
 
@@ -1039,7 +1003,7 @@ Use o texto abaixo ao enviar os arquivos para uma IA:
 
 ------------------------------------------------------------------------
 
-## 20. Histórico de versão
+## 19. Histórico de versão
 
   -----------------------------------------------------------------------
   Data                    Versão de referência    Observação
