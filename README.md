@@ -354,19 +354,7 @@ mensagem; os limites não devem ser contornados.
 da raiz e conter `capitulos.json` e `ids.json`; não há busca recursiva.
 
 **O site retorna 403, 429, 503 ou desafio de acesso.** O programa para e
-persiste o bloqueio. Ele não contorna Cloudflare, CAPTCHA, autenticação nem
-controles de acesso. Solicite ao administrador do site um método de acesso
-autorizado, uma liberação específica ou uma exportação oficial.
-
-## 17. Uso responsável
-
-Utilize o programa somente para conteúdo que você tenha autorização para
-preservar e de acordo com os termos e as regras aplicáveis. A autorização
-para preservar conteúdo não significa autorização para contornar
-mecanismos técnicos de controle de acesso.
-
-O projeto não implementa bypass de Cloudflare, CAPTCHA, autenticação,
-fingerprint do navegador ou rotação de proxies para contornar bloqueios.
+persiste o bloqueio. 
 
 ------------------------------------------------------------------------
 
@@ -622,18 +610,6 @@ chama `baixar_obra(obra, intervalo)` e grava o resultado; `blocked` vira
 persistente ou `paused_limit`. `KeyboardInterrupt` grava `interrupted` e
 propaga. Sem paralelismo e sem múltiplas instâncias do Edge.
 
-## 15. Tratamento de bloqueios e limites de acesso
-
-O código atual **não implementa**: bypass de Cloudflare, resolução ou
-contorno de CAPTCHA, falsificação de fingerprint, extração ou reutilização
-de cookies/tokens de sessão, rotação de IP ou de proxies, técnicas stealth,
-nem endpoints privados além do documentado no código. Em HTTP 403, 429,
-503, resposta inesperada ou desafio de acesso a operação deve parar e o
-bloqueio ser persistido. A orientação é solicitar ao administrador do site
-um método de acesso autorizado, uma liberação específica ou uma exportação
-oficial. Não introduza mecanismos de evasão. As pausas e os limites são
-espaçamento de carga, não garantia de acesso.
-
 ## 16. Regras de integridade: o que futuras alterações NÃO devem quebrar
 
 1.  **Preservar arquivos existentes.** Nunca apagar ou sobrescrever
@@ -664,10 +640,9 @@ espaçamento de carga, não garantia de acesso.
 12. **Fila sequencial**, sem paralelismo; adicionar/listar não faz rede;
     executar exige confirmação `EXECUTAR`.
 13. **Não registrar URLs, cookies ou conteúdo nos logs.**
-14. **Não adicionar bypass de bloqueios.**
-15. **Compatibilidade com obras já cadastradas** e separação entre remover
+14. **Compatibilidade com obras já cadastradas** e separação entre remover
     cadastro e apagar arquivos.
-16. **Atualizar esta documentação** quando menus, caminhos, JSONs,
+15. **Atualizar esta documentação** quando menus, caminhos, JSONs,
     dependências ou fluxos mudarem.
 
 ## 17. Pontos técnicos conhecidos para revisão futura
@@ -706,9 +681,7 @@ quê.
 arquivos, formatos JSON ou limites sem pedido. Preserve `catalogo.json`,
 `session_state.json`, `quota_state.json`, `fila_tarefas.json`, mapas,
 caches, manifestos, imagens, quarentena e logs da instalação existente;
-**nunca substitua nem apague os arquivos de estado da instalação**. Não
-adicione evasão de Cloudflare, CAPTCHA ou controles de acesso. Para mudanças
-destrutivas, exija backup e confirmação.
+**nunca substitua nem apague os arquivos de estado da instalação**.
 
 **Etapa C --- Implementação.** Menor alteração possível, funções pequenas,
 erros tratados e informativos (sem `except: pass`), compatibilidade
