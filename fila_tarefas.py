@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATUS_VALIDOS = {"pending", "running", "completed", "failed", "interrupted", "paused_limit"}
+STATUS_VALIDOS = {"pending", "running", "completed", "failed", "interrupted", "paused_limit", "cancelled"}
 
 
 def _agora():

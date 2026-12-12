@@ -6,7 +6,7 @@ Usa o Microsoft Edge visível via Playwright para obter páginas e imagens.
 Não tenta contornar desafios, autenticação ou controles do Cloudflare.
 """
 from __future__ import annotations
-import hashlib, json, re, sys, time, shutil, logging
+import hashlib, json, re, sys, time, shutil, logging, threading
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
@@ -35,6 +35,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0")
 HEADERS = {"User-Agent": UA, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"}
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"}
+CANCEL_DOWNLOAD = threading.Event()
 
 class DesafioCloudflare(RuntimeError): pass
 
@@ -1106,6 +1107,7 @@ def filtrar_capitulos_intervalo(capitulos, intervalo=None):
 
 
 def baixar_obra(obra, intervalo=None):
+    CANCEL_DOWNLOAD.clear()
     if sync_playwright is None:
         print("Playwright não instalado. Execute: python -m pip install playwright")
         return {"status": "failed", "reason": "playwright_unavailable"}
@@ -1123,6 +1125,9 @@ def baixar_obra(obra, intervalo=None):
         total = len(caps); processados = 0; erros = 0; motivo_parada = "completed"
         painel = DownloadProgress()
         for pos, c in enumerate(caps, 1):
+            if CANCEL_DOWNLOAD.is_set():
+                motivo_parada = "cancelled"
+                break
             n = chave(c["numero"]); pasta = raiz / pasta_cap(n); pasta.mkdir(parents=True, exist_ok=True)
             esperado_local = c.get("pageCount")
             cache_local = raiz / "api_cache" / f"{c['id']}.json"
@@ -1156,6 +1161,9 @@ def baixar_obra(obra, intervalo=None):
                 baixadas = 0
                 manifesto_local = carregar_manifesto_indice(pasta)
                 for i, url in enumerate(urls, 1):
+                    if CANCEL_DOWNLOAD.is_set():
+                        motivo_parada = "cancelled"
+                        break
                     valido, arquivo_existente, motivo = validar_arquivo_pagina(pasta, i, manifesto_local)
                     for temporario in pasta.glob(f"{i:04d}.part"):
                         if temporario.is_file():
@@ -1182,6 +1190,9 @@ def baixar_obra(obra, intervalo=None):
                     baixadas += 1
                     painel.page_completed(downloaded=True)
                     pausa(CONFIG["download"]["page_interval_seconds"])
+                if motivo_parada == "cancelled":
+                    painel.interrupted("cancelado pelo operador")
+                    break
                 manifesto_atualizado = carregar_manifesto_indice(pasta)
                 faltam = [i for i in range(1, len(urls)+1)
                           if not validar_arquivo_pagina(pasta, i, manifesto_atualizado)[0]]
