@@ -59,7 +59,7 @@ MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
 RE_CAP = re.compile(r"^\d{3}(_\d+)?$")
 RE_IMG = re.compile(r"^\d{4}\.(jpg|jpeg|png|webp|avif|gif)$", re.I)
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
-       "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://illusia.com.br; "
+       "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://illusia.com.br https://cdn.lycantoons.com; "
        "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 OBRAS = []
 LOCK = threading.Lock()
