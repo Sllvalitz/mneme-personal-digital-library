@@ -14,7 +14,7 @@
 </div>
 
 <p align="justify">
-<b>Μνήμη</b> (<i>Mnḗmē</i>) é a palavra grega para “memória”, e a ideia do projeto é essa: guardar uma biblioteca pessoal que continue disponível mesmo sem internet. Ele é um programa em Python que usa o navegador como tela. O catálogo, os capítulos baixados e o progresso de leitura ficam no seu disco, sem conta, cadastro ou servidor externo.
+<b>Μνήμη</b> (<i>Mnḗmē</i>) é a palavra grega para “memória”, e a ideia do projeto é essa, uma biblioteca digital local para organizar, baixar e ler conteúdo offline. O projeto preserva obras no seu próprio computador, permitindo acesso rápido, acompanhamento de progresso e independência da disponibilidade dos sites de origem.
 </p>
 
 <div align="center">
@@ -24,8 +24,11 @@
 ## Como funciona
 
 <p align="justify">
-Tudo começa pelo link de uma obra. Ao usar <b>Adicionar obra</b>, o Μνήμη consulta o site, monta o mapa de capítulos e coloca a capa na biblioteca. Nenhum capítulo é baixado nesse momento: você decide o que quer guardar. Quadrinhos vêm do <b>LycanToons</b> e são salvos como imagens; novels vêm do <b>Illusia</b> e são salvas como texto, com as notas do tradutor e, se você quiser, os comentários.
+Ao adicionar uma obra, o Μνήμη consulta a fonte correspondente, cria localmente o mapa de capítulos e registra os metadados da obra na biblioteca. Nenhum capítulo é baixado automaticamente: você escolhe exatamente o que deseja preservar.
+<br>
 </p>
+
+> Quadrinhos são armazenados como imagens e novels como texto, mantendo a estrutura necessária para leitura offline e acompanhamento de progresso.
 
 <div align="center">
 
@@ -43,33 +46,7 @@ flowchart LR
 
 </div>
 
-### Biblioteca e página da obra
 
-<p align="justify">
-A biblioteca mostra as capas, com filtros por Mangá, Manhwa e Novel. Ao abrir uma obra você encontra a sinopse, os dados de autoria, o progresso e a lista de capítulos, na qual os já lidos aparecem esmaecidos. Se faltar capa ou sinopse, é possível buscá-las no AniList, no MyAnimeList ou no Illusia, ou preencher tudo à mão. Para quem não sabe onde uma obra está publicada, a tela <b>Explorar obras</b> pesquisa na biblioteca e nas fontes ao mesmo tempo.
-</p>
-
-<div align="center">
-  <img width="1920" height="1080" alt="Página da obra" src="https://github.com/user-attachments/assets/f0eb9d7e-e36f-42d9-9414-b7611d62220a">
-  <br><br>
-  <img width="1920" height="1080" alt="Lista de capítulos" src="https://github.com/user-attachments/assets/1729765a-9ee8-4d89-9dd4-f5076c2c7f8b">
-</div>
-
-### Downloads
-
-<p align="justify">
-Apenas um download acontece por vez. O botão de baixar de um capítulo começa na hora e passa na frente de um lote que esteja em andamento, que continua depois. Já os intervalos e as obras inteiras entram na seção <b>Em Fila</b> e só começam quando você clica em <b>Iniciar fila</b>. Capítulos já completos são pulados, a fila sobrevive ao fechamento do programa e nada volta a baixar sozinho quando você o abre de novo.
-</p>
-
-<div align="center">
-  <img width="1920" height="1080" alt="Downloads e Em Fila" src="https://github.com/user-attachments/assets/42e44065-e349-4087-9a1a-1bb9bdd2dbfd">
-</div>
-
-### Leitura
-
-<p align="justify">
-O leitor abre os capítulos salvos, lembra a posição em que você parou e permite marcar o que já foi lido. O botão <b>Continuar leitura</b> volta ao capítulo em aberto ou segue para o próximo disponível. Novels permitem ajustar o tamanho da fonte e, em telas estreitas ou de toque, um toque curto esconde a barra superior.
-</p>
 
 ### Excluir arquivos
 
