@@ -1,0 +1,9 @@
+{
+  "illusia": {
+    "min_interval_seconds": 5.0,
+    "daily_chapter_limit": 120,
+    "rolling_window_chapter_limit": 40,
+    "rolling_window_hours": 6,
+    "comments_wait_ms": 20000
+  }
+}

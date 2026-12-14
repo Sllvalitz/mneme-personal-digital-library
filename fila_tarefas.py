@@ -15,7 +15,8 @@ def _agora():
     return datetime.now(timezone.utc).isoformat()
 
 
-def carregar_fila(path):
+def carregar_fila(path, recuperar=True):
+    """recuperar=True marca tarefas "running" como "interrupted" (use só na inicialização do programa)."""
     path = Path(path)
     if not path.exists():
         return {"version": 1, "updated_at": _agora(), "tasks": []}
@@ -29,7 +30,7 @@ def carregar_fila(path):
         if not isinstance(task, dict) or task.get("status") not in STATUS_VALIDOS:
             raise ValueError("Há uma tarefa inválida na fila; arquivo preservado.")
     changed = False
-    for task in data["tasks"]:
+    for task in (data["tasks"] if recuperar else []):
         if task["status"] == "running":
             task["status"] = "interrupted"
             task["updated_at"] = _agora()
@@ -69,6 +70,7 @@ def adicionar_tarefa(data, obra, modo, inicio=None, fim=None):
     task = {
         "id": uuid.uuid4().hex[:12],
         "work_id": str(obra.get("id", "")),
+        "source_id": str(obra.get("fonte", "lycantoons") or "lycantoons"),
         "slug": str(obra.get("slug", "")),
         "work_name": str(obra.get("nome", obra.get("slug", "Obra"))),
         "mode": modo,
@@ -97,3 +99,10 @@ def atualizar_status(data, task_id, status, result=None):
 
 def tarefas_pendentes(data):
     return [t for t in data["tasks"] if t["status"] in {"pending", "interrupted", "paused_limit"}]
+
+
+def limpar_encerradas(data):
+    """Tira da fila o que já terminou ou foi cancelado; devolve quantas saíram."""
+    antes = len(data["tasks"])
+    data["tasks"] = [t for t in data["tasks"] if t["status"] not in {"completed", "cancelled"}]
+    return antes - len(data["tasks"])
