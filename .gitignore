@@ -1,0 +1,41 @@
+# Biblioteca pessoal: catálogo, capítulos, capas, histórico, fila e logs
+/data/
+
+# Arquivos de versões antigas que ficam na raiz até a primeira execução
+/catalogo.json
+/capitulos_*.json
+/fila_tarefas.json
+/fontes_registry.json
+/quota_state*.json
+/session_state*.json
+/lycantoons_leitura.json
+/lycantoons_metadados.json
+/mneme_leitura.json
+/mneme_metadados.json
+/covers/
+/logs/
+/cache/
+/backups/
+/quarentena/
+/LEIA-ME_Mneme.txt
+
+# Cache Python e ambientes locais
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Temporários, logs e downloads incompletos
+*.log
+*.tmp
+*.part
+
+# Pacotes para envio e arquivos do sistema ou do editor
+*.zip
+*.rar
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
