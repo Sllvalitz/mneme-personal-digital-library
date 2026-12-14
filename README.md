@@ -4,8 +4,6 @@
 
 <h1>Μνήμη — Biblioteca Digital Pessoal</h1>
 
-<p>Baixe, organize e leia mangás, manhwas e novels no seu próprio computador.</p>
-
 <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
 <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 e 11">
 <img src="https://img.shields.io/badge/Navegador-Microsoft%20Edge-0C7C59" alt="Microsoft Edge">
@@ -18,13 +16,13 @@
 </p>
 
 <div align="center">
-  <img width="1920" height="1080" alt="Tela Minha biblioteca" src="https://github.com/user-attachments/assets/bd66e6a0-1c3e-4956-bbe6-864642d0e2f1">
+  <img src="https://github.com/user-attachments/assets/fe717f3b-c0c0-47bd-b3a7-1e871956b585" alt="Captura da página de uma obra, com capa, sinopse e lista de capítulos" width="1920">
 </div>
 
 ## Como funciona
 
 <p align="justify">
-Ao adicionar uma obra, o Μνήμη consulta a fonte correspondente, cria localmente o mapa de capítulos e registra os metadados da obra na biblioteca. Nenhum capítulo é baixado automaticamente: você escolhe exatamente o que deseja preservar.
+Ao adicionar uma obra, o Μνήμη consulta a fonte correspondente, cria localmente o mapa de capítulos e registra os metadados da obra na biblioteca.
 <br>
 </p>
 
@@ -46,22 +44,26 @@ flowchart LR
 
 </div>
 
-
+> [!NOTE]
+> O Μνήμη não baixa capítulos ao adicionar uma obra. O download acontece apenas quando solicitado, e você escolhe exatamente o que deseja preservar.
 
 ### Excluir arquivos
 
 <p align="justify">
-Há três níveis de exclusão, todos com confirmação. Vale atenção à diferença entre os dois últimos, porque apagar a obra não tem volta.
+Há três níveis de exclusão, todos com confirmação. Vale atenção à diferença entre os dois últimos.
 </p>
 
 <div align="center">
 <table>
-  <tr><th>Ação</th><th>O que acontece</th></tr>
-  <tr><td><b>Apagar capítulo</b></td><td>Exclui os arquivos do capítulo, que pode ser baixado de novo</td></tr>
-  <tr><td><b>Remover do catálogo</b></td><td>Tira a obra da biblioteca e mantém os arquivos</td></tr>
-  <tr><td><b>Apagar obra</b></td><td>Exclui arquivos, capa, histórico e tarefas em fila</td></tr>
+  <tr><th align="center">Ação</th><th align="center">O que acontece</th></tr>
+  <tr><td align="left"><b>Apagar capítulo</b></td><td align="left">Exclui os arquivos do capítulo, que pode ser baixado de novo</td></tr>
+  <tr><td align="left"><b>Remover do catálogo</b></td><td align="left">Tira a obra da biblioteca e mantém os arquivos</td></tr>
+  <tr><td align="left"><b>Apagar obra</b></td><td align="left">Exclui arquivos, capa, histórico e tarefas em fila</td></tr>
 </table>
 </div>
+
+> [!CAUTION]
+> **Apagar obra** não tem volta: arquivos, capa, histórico e tarefas em fila são excluídos.
 
 ## Instalação
 
@@ -77,18 +79,25 @@ python interface_web.py
 ```
 
 <p align="justify">
-O navegador abre sozinho em um endereço como <code>http://127.0.0.1:8765/</code>. Nas próximas vezes, basta executar o <code>Iniciar_Gerenciador_Lycantoons.bat</code>. Para encerrar, feche a janela do terminal, pois fechar só a aba não encerra o programa. Se o comando <code>python</code> não for reconhecido, use <code>py</code>.
+O navegador abre sozinho em um endereço como <code>http://127.0.0.1:8765/</code>. Nas próximas vezes, basta executar o <code>Iniciar_Gerenciador_Lycantoons.bat</code>. Se o comando <code>python</code> não for reconhecido, use <code>py</code>.
 </p>
 
+> [!IMPORTANT]
+> Para encerrar, feche a janela do terminal. Fechar só a aba do navegador não encerra o programa.
+
 <p align="justify">
-Sua biblioteca inteira fica na pasta <code>data/</code>, que o Git ignora. Para fazer backup ou mudar de computador, copie essa pasta. Os testes automatizados não acessam os sites e rodam com <code>python -m unittest discover -s tests -v</code>.
+Sua biblioteca inteira fica na pasta <code>data/</code>, que o Git ignora. Os testes automatizados não acessam os sites e rodam com <code>python -m unittest discover -s tests -v</code>.
 </p>
+
+> [!TIP]
+> Para fazer backup ou mudar de computador, copie a pasta `data/`.
 
 ## Limitações
 
-<p align="justify">
-O Μνήμη foi feito para uso individual e só pode ser acessado pelo computador onde está rodando. Ele suporta duas fontes; qualquer outro site exige um <a href="fontes/adapters/README.md">adaptador em Python</a>, e mudanças nos sites atuais podem interromper pesquisas e downloads até o código ser atualizado. Durante a operação, o Edge pode abrir em uma janela visível. Nas novels, apenas o primeiro lote de comentários carregado pela página é salvo. A interface tem somente tema escuro.
-</p>
+> [!WARNING]
+> O Μνήμη foi feito para uso individual e só pode ser acessado pelo computador onde está rodando. Ele suporta duas fontes; qualquer outro site exige um [adaptador em Python](fontes/adapters/README.md), e mudanças nos sites atuais podem interromper pesquisas e downloads até o código ser atualizado.
+>
+> Durante a operação, o Edge pode abrir em uma janela visível. Nas novels, apenas o primeiro lote de comentários carregado pela página é salvo. A interface tem somente tema escuro.
 
 <p align="justify">
 Para não sobrecarregar os sites, há um teto de capítulos que continua valendo mesmo após reiniciar o programa:
@@ -96,9 +105,9 @@ Para não sobrecarregar os sites, há um teto de capítulos que continua valendo
 
 <div align="center">
 <table>
-  <tr><th>Fonte</th><th>Por dia</th><th>A cada 6 horas</th></tr>
-  <tr><td>LycanToons</td><td align="center">60</td><td align="center">30</td></tr>
-  <tr><td>Illusia</td><td align="center">120</td><td align="center">40</td></tr>
+  <tr><th align="center">Fonte</th><th align="center">Por dia</th><th align="center">A cada 6 horas</th></tr>
+  <tr><td align="left">LycanToons</td><td align="left">60</td><td align="left">30</td></tr>
+  <tr><td align="left">Illusia</td><td align="left">120</td><td align="left">40</td></tr>
 </table>
 </div>
 
@@ -109,21 +118,25 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 ## Histórico de atualizações
 
 <details>
-<summary>Ver o que mudou em cada versão</summary>
+<summary><b>Dezembro de 2026 — interface e fila</b></summary>
 <br>
 
-<h3>Dezembro de 2026 — interface e fila</h3>
 <ul>
 <li><p align="justify">Cabeçalho reorganizado, com filtros Mangá, Manhwa e Novel.</p></li>
 <li><p align="justify">Capas na proporção 2:3, com o título abaixo; sinopse justificada.</p></li>
 <li><p align="justify">Download por capítulo imediato e prioritário; seção <b>Em Fila</b> com opção de limpar.</p></li>
 <li><p align="justify">Exclusão de capítulo e exclusão completa de obra, com confirmação.</p></li>
-<li><p align="justify">Capítulos lidos esmaecidos e destaque animado em *Ir ao atual*.</p></li>
+<li><p align="justify">Capítulos lidos esmaecidos e destaque animado em <i>Ir ao atual</i>.</p></li>
 <li><p align="justify">Barra do leitor ocultável com um toque.</p></li>
 <li><p align="justify">Corrigido o armazenamento local das capas, que falhava por falta do <code>import hashlib</code>.</p></li>
 </ul>
 
-<h3>v3.2.7 — interface web corrigida e Edge visível</h3>
+</details>
+
+<details>
+<summary><b>v3.2.7 — interface web corrigida e Edge visível</b></summary>
+<br>
+
 <ul>
 <li><p align="justify">Corrigido erro de sintaxe JavaScript em <code>renderSources()</code> na nova interface, que impedia a execução de todo o script e deixava os controles sem resposta.</p></li>
 <li><p align="justify">Corrigida a renderização de resultados locais da pesquisa: elementos de texto e ações agora ficam fora do elemento <code>&lt;img&gt;</code>.</p></li>
@@ -132,7 +145,12 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 <li><p align="justify">Validação local: JavaScript passou em <code>node --check</code>, Python passou em <code>compileall</code> e os 32 testes automatizados passaram. Não foi executado teste de download real contra os sites.</p></li>
 </ul>
 
-<h3>v3.2.6 — mecanismo integral por fonte</h3>
+</details>
+
+<details>
+<summary><b>v3.2.6 — mecanismo integral por fonte</b></summary>
+<br>
+
 <ul>
 <li><p align="justify">Adicionado seletor persistente por fonte para método convencional ou Playwright visível.</p></li>
 <li><p align="justify">Adicionada opção independente para habilitar/desabilitar fallback Playwright; novas fontes recebem fallback habilitado por padrão.</p></li>
@@ -143,7 +161,12 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 <li><p align="justify">Atualizados testes automatizados de política, persistência, modo visível e preservação de bloqueios.</p></li>
 </ul>
 
-<h3>v3.2.4 — capas remotas e títulos canônicos</h3>
+</details>
+
+<details>
+<summary><b>v3.2.4 — capas remotas e títulos canônicos</b></summary>
+<br>
+
 <ul>
 <li><p align="justify">A pesquisa remota agora exibe a capa diretamente pela URL fornecida pela fonte; não baixa a imagem para cache apenas para mostrá-la nos resultados.</p></li>
 <li><p align="justify">A interface usa <code>cover_url</code> dos candidatos agrupados e mantém um placeholder somente quando a fonte não fornece uma URL utilizável ou o navegador não consegue carregá-la.</p></li>
@@ -153,14 +176,24 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 <li><p align="justify">A confirmação etária do Illusia não é simulada nem aceita automaticamente.</p></li>
 </ul>
 
-<h3>v3.2.3 — ajustes de pesquisa remota</h3>
+</details>
+
+<details>
+<summary><b>v3.2.3 — ajustes de pesquisa remota</b></summary>
+<br>
+
 <ul>
 <li><p align="justify"><b>LycanToons:</b> a pesquisa usa <code>/series?search=...</code>; a fonte inicia configurada para Playwright visível em todas as operações. O modo convencional também está disponível e tenta o fallback do navegador em falhas recuperáveis.</p></li>
 <li><p align="justify"><b>Illusia:</b> o parser remove o rótulo terminal <code>Capa</code> do título, prioriza texto/alt do cartão sobre atributos genéricos do link e consulta metadados canônicos da página quando o cartão indica esse rótulo ou não fornece capa. O parser reconhece atributos comuns de lazy-load e <code>srcset</code>, ignorando placeholders <code>data:image</code>.</p></li>
 <li><p align="justify"><b>Limite de validação:</b> testes automatizados usam HTML simulado. A consulta ao site real depende da conectividade do computador do usuário e da estrutura que os sites entregarem no momento da pesquisa. A confirmação de idade continua exigindo ação explícita do usuário; o conector não marca consentimento automaticamente.</p></li>
 </ul>
 
-<h3>v3.1 — correções da busca global</h3>
+</details>
+
+<details>
+<summary><b>v3.1 — correções da busca global</b></summary>
+<br>
+
 <ul>
 <li><p align="justify">O campo <b>Buscar uma obra</b> no cabeçalho é a entrada única da busca global: ao pressionar Enter, abre <b>Explorar obras</b> e consulta a biblioteca local e os adaptadores remotos compatíveis.</p></li>
 <li><p align="justify">Removido o campo duplicado <b>Buscar por título</b> da página Minha Biblioteca.</p></li>
