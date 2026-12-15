@@ -7,7 +7,6 @@ A execução normal move dados legados para data/ sem sobrescrever destinos.
 import argparse
 import sys
 sys.dont_write_bytecode = True
-from pathlib import Path
 import estrutura
 
 
