@@ -79,7 +79,7 @@ python interface_web.py
 ```
 
 <p align="justify">
-O navegador abre sozinho em um endereço como <code>http://127.0.0.1:8765/</code>. Nas próximas vezes, basta executar o <code>Iniciar_Gerenciador_Lycantoons.bat</code>. Se o comando <code>python</code> não for reconhecido, use <code>py</code>.
+O navegador abre sozinho em um endereço como <code>http://127.0.0.1:8765/</code>. Nas próximas vezes, basta executar o <code>Iniciar_Mneme.bat</code>. Se o comando <code>python</code> não for reconhecido, use <code>py</code>.
 </p>
 
 > [!IMPORTANT]
