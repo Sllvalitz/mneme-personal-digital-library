@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Interface web local do Μνήμη (somente 127.0.0.1).
 
-Reaproveita gerenciador_lycantoons.py sem alterá-lo: mesmos limites de consumo,
+Reaproveita mneme_core.py sem alterá-lo: mesmos limites de consumo,
 mesmo bloqueio persistente e mesma validação de imagens. Não contorna bloqueios.
 """
 import contextlib
@@ -30,7 +30,7 @@ from urllib.parse import unquote, urlparse
 
 import estrutura
 estrutura.prepare_layout()
-import gerenciador_lycantoons as g
+import mneme_core as g
 import fila_tarefas as q
 import fonte_illusia as fi
 from fontes import build_registry
@@ -63,9 +63,9 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
        "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 OBRAS = []
 LOCK = threading.Lock()
-META_FILE = g.ROOT / "lycantoons_metadados.json"
+META_FILE = g.ROOT / "mneme_metadados.json"
 META_LOCK = threading.Lock()
-READ_FILE = g.ROOT / "lycantoons_leitura.json"
+READ_FILE = g.ROOT / "mneme_leitura.json"
 READ_LOCK = threading.Lock()
 QUEUE_LOCK = threading.RLock()
 QUEUE_WAKE = threading.Event()
@@ -727,7 +727,7 @@ def _relatorio_erro_adicao(exc, url):
     detalhe = {"erro": texto, "url": diag.get("url") or url, "causa": causa, "sugestoes": sugestoes,
                "erro_nativo": getattr(exc, "erro_nativo", None), "http_status": diag.get("http_status"),
                "indicador": diag.get("indicador"), "trecho": diag.get("trecho"),
-               "log": str(Path(g.ROOT) / g.CONFIG["logging"]["directory"] / "lycantoons.log")}
+               "log": str(Path(g.ROOT) / g.CONFIG["logging"]["directory"] / "mneme.log")}
     g.log_event("error", "work_add_failed", "Falha ao adicionar obra: " + json.dumps(detalhe, ensure_ascii=False),
                 error_type=type(exc).__name__, operation="adicionar_obra")
     return detalhe

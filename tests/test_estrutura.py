@@ -36,6 +36,25 @@ class LayoutMigrationTests(unittest.TestCase):
                 self.assertTrue(any("Movido:" in line for line in first))
                 self.assertFalse(any("Movido:" in line for line in second))
 
+    def test_renames_data_files_that_still_carry_the_source_site_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            data = base / "data"
+            data.mkdir()
+            (data / "lycantoons_leitura.json").write_text('{"lido": 1}', encoding="utf-8")
+            (base / "lycantoons_metadados.json").write_text('{"meta": 1}', encoding="utf-8")
+
+            with patch.object(estrutura, "BASE_DIR", base), \
+                 patch.object(estrutura, "DATA_DIR", data), \
+                 patch.object(estrutura, "WORKS_DIR", data / "obras"):
+                estrutura.prepare_layout()
+                self.assertEqual((data / "mneme_leitura.json").read_text(encoding="utf-8"), '{"lido": 1}')
+                self.assertEqual((data / "mneme_metadados.json").read_text(encoding="utf-8"), '{"meta": 1}')
+                self.assertFalse((data / "lycantoons_leitura.json").exists())
+                self.assertFalse((data / "lycantoons_metadados.json").exists())
+                second = estrutura.prepare_layout()
+                self.assertFalse(any("Movido:" in line for line in second))
+
     def test_does_not_overwrite_conflicting_destination(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

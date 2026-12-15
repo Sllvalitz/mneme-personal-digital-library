@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Fila local e persistente de tarefas do Lycantoons V6. Não realiza rede."""
+"""Fila local e persistente de tarefas do Mneme. Não realiza rede."""
 from __future__ import annotations
 import json
 import os

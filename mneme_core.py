@@ -76,7 +76,7 @@ class JsonLineFormatter(logging.Formatter):
 def configurar_logging(config, root=ROOT):
     """Configura log rotativo JSONL; falha visivelmente se não puder persistir logs."""
     section = config["logging"]
-    logger = logging.getLogger("lycantoons")
+    logger = logging.getLogger("mneme")
     logger.setLevel(logging.INFO)
     logger.propagate = False
     for handler in list(logger.handlers):
@@ -88,7 +88,7 @@ def configurar_logging(config, root=ROOT):
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         handler = RotatingFileHandler(
-            log_dir / "lycantoons.log", maxBytes=section["max_bytes"],
+            log_dir / "mneme.log", maxBytes=section["max_bytes"],
             backupCount=section["backup_count"], encoding="utf-8",
         )
         handler.setFormatter(JsonLineFormatter())
@@ -101,7 +101,7 @@ def configurar_logging(config, root=ROOT):
 def log_event(level, event, message, **context):
     """Emite apenas campos contextuais permitidos pelo formatador."""
     extra = {k: v for k, v in context.items() if k in JsonLineFormatter.ALLOWED_CONTEXT and v is not None}
-    getattr(logging.getLogger("lycantoons"), level)(message, extra={"event": event, **extra})
+    getattr(logging.getLogger("mneme"), level)(message, extra={"event": event, **extra})
 
 
 class RequestController:
@@ -507,7 +507,7 @@ class DailyChapterBudget:
 
 CONFIG = carregar_config()
 LOGGER = configurar_logging(CONFIG, ROOT)
-log_event("info", "program_initialized", "Gerenciador iniciado", operation="startup")
+log_event("info", "program_initialized", "Mneme iniciado", operation="startup")
 DAILY_BUDGET = DailyChapterBudget(
     ROOT / "quota_state.json", CONFIG["limits"]["daily_chapter_limit"],
     CONFIG["limits"]["rolling_window_chapter_limit"], CONFIG["limits"]["rolling_window_hours"],

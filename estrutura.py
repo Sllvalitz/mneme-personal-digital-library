@@ -23,6 +23,10 @@ DATA_FILES = {
     "lycantoons_metadados.json", "mneme_leitura.json", "mneme_metadados.json",
 }
 DATA_DIRS = {"logs", "covers", "cache", "backups", "quarentena"}
+RENAMED_DATA_FILES = {
+    "lycantoons_leitura.json": "mneme_leitura.json",
+    "lycantoons_metadados.json": "mneme_metadados.json",
+}
 
 
 def _is_work_dir(path: Path) -> bool:
@@ -50,6 +54,10 @@ def prepare_layout() -> list[str]:
         _move_no_overwrite(BASE_DIR / name, DATA_DIR / name, report)
     for name in sorted(DATA_DIRS):
         _move_no_overwrite(BASE_DIR / name, DATA_DIR / name, report)
+
+    # Arquivos de dados que ainda levavam o nome do site de origem passam a usar o do projeto.
+    for old, new in sorted(RENAMED_DATA_FILES.items()):
+        _move_no_overwrite(DATA_DIR / old, DATA_DIR / new, report)
 
     # Mapas JSON auxiliares antigos, fora do formato padrão de pasta de obra.
     imports_dir = DATA_DIR / "imports"

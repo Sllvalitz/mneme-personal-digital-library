@@ -4,7 +4,7 @@ import json
 import math
 import os
 
-import gerenciador_lycantoons as g
+import mneme_core as g
 from . import illusia
 
 MAXIMO = 600.0
