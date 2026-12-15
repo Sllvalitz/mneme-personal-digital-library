@@ -323,3 +323,35 @@ class BrowserPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
             _search_illusia(module, "obra", engine="native", fallback_playwright=True)
         self.assertEqual(browser_calls, [])
+
+
+class RenderedFallbackTests(unittest.TestCase):
+    def test_lycantoons_rendered_fallback_uses_module_user_agent(self):
+        from fontes.registry import _fetch_lycantoons_rendered
+        seen = {}
+
+        class Locator:
+            first = SimpleNamespace(wait_for=lambda **kwargs: None)
+
+        class Page:
+            def goto(self, url, **kwargs): seen["url"] = url
+            def locator(self, selector): return Locator()
+            def content(self): return '<a href="https://lycantoons.com/series/obra-x">Obra X</a>'
+
+        class Browser:
+            def new_page(self, user_agent=None):
+                seen["user_agent"] = user_agent
+                return Page()
+            def close(self): seen["closed"] = True
+
+        class Manager:
+            def start(self):
+                return SimpleNamespace(chromium=SimpleNamespace(launch=lambda **kwargs: Browser()))
+            def stop(self): pass
+
+        module = SimpleNamespace(SITE="https://lycantoons.com", UA="agente-de-teste",
+                                 sync_playwright=lambda: Manager())
+        _fetch_lycantoons_rendered(module, "obra")
+        self.assertEqual(seen["user_agent"], "agente-de-teste")
+        self.assertIn("search=obra", seen["url"])
+        self.assertTrue(seen["closed"])

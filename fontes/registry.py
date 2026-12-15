@@ -402,7 +402,7 @@ def _fetch_lycantoons_rendered(module, query):
     try:
         pw = manager.start()
         browser = pw.chromium.launch(channel="msedge", headless=False)
-        page = browser.new_page(user_agent=getattr(owner, "UA", None))
+        page = browser.new_page(user_agent=getattr(module, "UA", None))
         page.goto(url, wait_until="domcontentloaded", timeout=25000)
         try:
             page.locator('a[href*="/series/"]').first.wait_for(state="attached", timeout=10000)
@@ -423,7 +423,7 @@ def _fetch_lycantoons_rendered(module, query):
 
 def _search_lycantoons(module, query, engine="native", fallback_playwright=True):
     """Pesquisa e lê metadados usando o mecanismo selecionado por fonte."""
-    from urllib.parse import urljoin, urlparse, urlencode
+    from urllib.parse import urljoin, urlparse
     base = module.SITE.rstrip("/") + "/series"
     if engine == "playwright":
         html = _browser_html(module, base, {"search": query})
