@@ -1039,6 +1039,14 @@ class H(BaseHTTPRequestHandler):
                 code, obj = 200, {"ok": True, "relatorio": gerar_relatorio(str(corpo.get("base_url") or ""))}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
+        elif rota in ("/api/config/ler", "/api/config/salvar"):
+            try:
+                from fontes import config_web
+                if rota.endswith("salvar"):
+                    config_web.salvar(corpo.get("fonte"), corpo.get("valores") or {})
+                code, obj = 200, {"ok": True, "fontes": config_web.ler()}
+            except Exception as e:
+                code, obj = 400, {"erro": str(e)}
         elif rota == "/api/fila/iniciar":
             try:
                 with QUEUE_LOCK:
