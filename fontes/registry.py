@@ -257,6 +257,18 @@ def _clean_catalog_title(value):
     if len(title) < 2 or len(title) > 300: return ""
     return title
 
+def _marcador_de_bloqueio(html):
+    """Indício de desafio ou bloqueio na página, ou None."""
+    import re
+    low = (html or "").casefold()
+    # Anúncios carregam reCAPTCHA em iframes e scripts de páginas normais; para a
+    # palavra genérica "captcha", vale só o que sobra fora deles.
+    sem_embutidos = re.sub(r"<(script|iframe)\b[^>]*>.*?</\1\s*>", " ", low, flags=re.S)
+    for marker in ("cf-chl-", "captcha", "verify you are human", "checking your browser", "access denied"):
+        if marker in (sem_embutidos if marker == "captcha" else low):
+            return marker
+    return None
+
 def _browser_html(module, url, params=None, timeout=30000):
     """Obtém HTML usando Edge Playwright visível; não tenta contornar recusas do site."""
     from urllib.parse import urlencode
@@ -288,8 +300,13 @@ def _browser_html(module, url, params=None, timeout=30000):
                 pass
         html = page.content()
         low = (html or "").casefold()
-        if any(marker in low for marker in ("cf-chl-", "captcha", "verify you are human", "checking your browser", "access denied")):
-            raise RuntimeError("A fonte apresentou um desafio ou bloqueio de acesso; o navegador não tentará contorná-lo.")
+        marker = _marcador_de_bloqueio(html)
+        if marker:
+            erro = RuntimeError("A fonte apresentou um desafio ou bloqueio de acesso; o navegador não tentará contorná-lo.")
+            pos = low.find(marker)
+            erro.diagnostico = {"indicador": marker, "http_status": status, "url": target,
+                                "trecho": " ".join(html[max(0, pos - 100):pos + 140].split())}
+            raise erro
         if any(marker in low for marker in ("confirmar que você tem 18", "confirme que você tem 18", "tenho mais de 18", "idade mínima", "age verification", "are you over 18")):
             raise RuntimeError("A fonte exige confirmação de idade; nenhuma confirmação será simulada ou aceita automaticamente.")
         return html
@@ -514,7 +531,11 @@ def build_registry(lycantoons_module, illusia_module) -> SourceRegistry:
             return parse(response.text)
         except Exception as exc:
             if not fallback_playwright or _is_access_denial(exc): raise
-            return parse(_browser_html(lycantoons_module, normalized))
+            try:
+                return parse(_browser_html(lycantoons_module, normalized))
+            except Exception as erro_navegador:
+                erro_navegador.erro_nativo = f"{type(exc).__name__}: {exc}"
+                raise
 
     def lycan_metadata(work, engine="native", fallback_playwright=True):
         return _fetch_metadata_with_engine(lycantoons_module, str((work or {}).get("url") or ""), engine, fallback_playwright)
