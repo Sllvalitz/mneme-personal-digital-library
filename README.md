@@ -16,7 +16,7 @@
 </p>
 
 <div align="center">
-  <img src="https://github.com/user-attachments/assets/fe717f3b-c0c0-47bd-b3a7-1e871956b585" alt="Captura da página de uma obra, com capa, sinopse e lista de capítulos" width="1920">
+  <img src="https://github.com/user-attachments/assets/60f7fc5d-6219-446d-baf6-a8f5c4302a00" alt="Captura da página de uma obra, com capa, sinopse e lista de capítulos" width="1920">
 </div>
 
 ## Como funciona
