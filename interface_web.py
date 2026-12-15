@@ -698,6 +698,40 @@ def _add_queue_task(corpo):
         return 200,{"ok":True,"task":task}
     except (ValueError,TypeError,IndexError,KeyError) as e: return 400,{"erro":str(e)}
 
+def _relatorio_erro_adicao(exc, url):
+    """Traduz a falha ao adicionar uma obra e registra o mesmo relatório no log."""
+    diag = dict(getattr(exc, "diagnostico", {}))
+    texto = f"{type(exc).__name__}: {exc}"
+    low = texto.casefold()
+    if diag.get("indicador"):
+        causa = (f"A página carregada contém o termo \"{diag['indicador']}\". O Μνήμη procura esse termo no HTML inteiro, "
+                 "então pode ser um alarme falso se a obra apareceu normalmente na janela.")
+        sugestoes = ["Abra o endereço no seu navegador e veja se aparece alguma verificação.",
+                     "Se aparecer, a recusa é real: espere e tente mais tarde.",
+                     "Se a página abrir normal, envie este relatório para revisar a detecção."]
+    elif "já está cadastrada" in low:
+        causa, sugestoes = "A obra já existe no catálogo.", ["Procure por ela em Minha biblioteca."]
+    elif any(t in low for t in ("http 403", "http 429", "http 503", "blockederror", "blockerror")):
+        causa = "A fonte recusou o acesso."
+        sugestoes = ["Veja em Downloads se há um bloqueio ativo e o prazo.", "Tente novamente mais tarde."]
+    elif "idade" in low:
+        causa, sugestoes = "A fonte pede confirmação de idade, que o Μνήμη não preenche.", ["Confira a página no seu navegador."]
+    elif "playwright" in low or "executable" in low:
+        causa = "O navegador de apoio (Playwright com Edge) não pôde ser usado."
+        sugestoes = ["Confira se o Edge está instalado.", "Rode: pip install -r requirements.txt"]
+    elif "connection" in low or "timeout" in low:
+        causa, sugestoes = "Falha de rede ao consultar a fonte.", ["Confira a internet e se o site abre.", "Tente novamente."]
+    else:
+        causa = "Falha não reconhecida ao ler a obra."
+        sugestoes = ["Confira se o link é da página da obra.", "Envie este relatório para análise."]
+    detalhe = {"erro": texto, "url": diag.get("url") or url, "causa": causa, "sugestoes": sugestoes,
+               "erro_nativo": getattr(exc, "erro_nativo", None), "http_status": diag.get("http_status"),
+               "indicador": diag.get("indicador"), "trecho": diag.get("trecho"),
+               "log": str(Path(g.ROOT) / g.CONFIG["logging"]["directory"] / "lycantoons.log")}
+    g.log_event("error", "work_add_failed", "Falha ao adicionar obra: " + json.dumps(detalhe, ensure_ascii=False),
+                error_type=type(exc).__name__, operation="adicionar_obra")
+    return detalhe
+
 def _map_from_url(link):
     adapter = _adapter_for_url(link)
     source_config = SOURCE_MANAGER.get(adapter.source_id) or {}
@@ -999,6 +1033,12 @@ class H(BaseHTTPRequestHandler):
                 code, obj = 200, {"ok": True, "inspection": inspect_source(str(corpo.get("base_url") or ""))}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
+        elif rota == "/api/fontes/diagnosticar":
+            try:
+                from fontes.diagnostico import gerar_relatorio
+                code, obj = 200, {"ok": True, "relatorio": gerar_relatorio(str(corpo.get("base_url") or ""))}
+            except Exception as e:
+                code, obj = 400, {"erro": str(e)}
         elif rota == "/api/fila/iniciar":
             try:
                 with QUEUE_LOCK:
@@ -1069,7 +1109,7 @@ class H(BaseHTTPRequestHandler):
                 g.salvar_mapa(info); info.pop("capitulos",None); OBRAS.append(info); g.salvar_catalogo(OBRAS)
                 if meta_inicial: _salvar_meta_inicial(info,meta_inicial)
                 code,obj=200,{"ok":True,"obra":info,"aviso":aviso}
-            except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
+            except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}","detalhe":_relatorio_erro_adicao(e,corpo.get("url",""))}
         elif rota == "/api/obras/atualizar-mapa":
             try: code,obj=200,_refresh_map(OBRAS[int(corpo.get("obra"))])
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
