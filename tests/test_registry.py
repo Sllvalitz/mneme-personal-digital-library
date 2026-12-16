@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from fontes.registry import SourceAdapter, SourceRegistry
+from mneme.sources.registry import SourceAdapter, SourceRegistry
 
 
 def adapter(source_id, host):
@@ -68,7 +68,7 @@ class RegistryTests(unittest.TestCase):
     def test_loads_local_adapter_plugin_contract(self):
         with tempfile.TemporaryDirectory() as td:
             plugin = Path(td) / "gamma.py"
-            plugin.write_text('''from fontes.registry import SourceAdapter
+            plugin.write_text('''from mneme.sources.registry import SourceAdapter
 from types import SimpleNamespace
 def create_adapter(context):
     return SourceAdapter(source_id="gamma", display_name="Gamma", content_kind="images", supports_comments=False,
@@ -86,7 +86,7 @@ if __name__ == "__main__":
 
 class RemoteSearchParsingTests(unittest.TestCase):
     def test_html_search_parser_keeps_anchor_title_and_cover(self):
-        from fontes.registry import _SearchHTMLParser
+        from mneme.sources.registry import _SearchHTMLParser
         parser = _SearchHTMLParser()
         parser.feed('<a href="/story/exemplo/"><img src="/cover.jpg" alt="Exemplo">Exemplo</a>')
         parser.close()
@@ -96,7 +96,7 @@ class RemoteSearchParsingTests(unittest.TestCase):
 
 class SourceCatalogEndpointTests(unittest.TestCase):
     def test_illusia_uses_wordpress_custom_post_type_search(self):
-        from fontes.registry import _search_illusia
+        from mneme.sources.registry import _search_illusia
         class Response:
             status_code = 200
             text = '<a href="https://illusia.com.br/story/necromante/"><img src="/wp-content/necromante.jpg" alt="Necromante">Necromante</a>'
@@ -119,7 +119,7 @@ class SourceCatalogEndpointTests(unittest.TestCase):
         self.assertEqual(result[0]['cover_url'], 'https://illusia.com.br/wp-content/necromante.jpg')
 
     def test_lycantoons_uses_series_search_parameter(self):
-        from fontes.registry import _search_lycantoons
+        from mneme.sources.registry import _search_lycantoons
         class Response:
             status_code = 200
             text = '<a href="https://lycantoons.com/series/necromante-catastrofico"><img src="/capa.jpg" alt="Necromante Catastrófico">Necromante Catastrófico</a>'
@@ -145,7 +145,7 @@ class SourceCatalogEndpointTests(unittest.TestCase):
 
 class CatalogRegressionTests(unittest.TestCase):
     def test_parser_preserves_outer_anchor_when_markup_has_nested_anchor(self):
-        from fontes.registry import _SearchHTMLParser
+        from mneme.sources.registry import _SearchHTMLParser
         parser = _SearchHTMLParser()
         parser.feed('<a href="/series/necro"><span>Necromancer <a href="/tag/action">Action</a> the Ultimate</span><img data-src="/cover.webp"></a>')
         parser.close()
@@ -154,14 +154,14 @@ class CatalogRegressionTests(unittest.TestCase):
         self.assertEqual(parser.links[0]["image"], "/cover.webp")
 
     def test_rejects_rating_and_age_label_as_title(self):
-        from fontes.registry import _clean_catalog_title
+        from mneme.sources.registry import _clean_catalog_title
         self.assertEqual(_clean_catalog_title("14 5.0"), "")
         self.assertEqual(_clean_catalog_title("18+ 4.9"), "")
         self.assertEqual(_clean_catalog_title("L 4.5"), "")
         self.assertEqual(_clean_catalog_title("Lorde dos Mistérios"), "Lorde dos Mistérios")
 
     def test_illusia_detail_metadata_is_extracted_and_age_gate_is_not_auto_accepted(self):
-        from fontes.registry import _fetch_page_metadata
+        from mneme.sources.registry import _fetch_page_metadata
         class Response:
             status_code = 200
             text = '''<html><head><meta property="og:title" content="Lorde dos Mistérios"><meta property="og:image" content="https://illusia.com.br/capa.jpg"><meta name="description" content="Sinopse da obra"></head><body>Confirme que você tem 18 anos</body></html>'''
@@ -178,7 +178,7 @@ class CatalogRegressionTests(unittest.TestCase):
 
 class LatestCatalogBugRegressionTests(unittest.TestCase):
     def test_illusia_removes_capa_suffix_and_uses_canonical_detail_title_and_cover(self):
-        from fontes.registry import _search_illusia, _clean_catalog_title
+        from mneme.sources.registry import _search_illusia, _clean_catalog_title
         self.assertEqual(_clean_catalog_title("Evanescência – Os Caminhos da Esperança Capa"),
                          "Evanescência – Os Caminhos da Esperança")
         class Response:
@@ -198,14 +198,14 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
         self.assertEqual(result[0]["description"], "Sinopse correta")
 
     def test_search_parser_prefers_real_lazy_image_over_broken_placeholder(self):
-        from fontes.registry import _SearchHTMLParser
+        from mneme.sources.registry import _SearchHTMLParser
         parser = _SearchHTMLParser()
         parser.feed('<a href="/series/exemplo"><picture><source srcset="/img/capa.webp 2x"><img src="data:image/gif;base64,x" data-src="/img/capa.jpg" alt="Exemplo"></picture>Exemplo</a>')
         parser.close()
         self.assertEqual(parser.links[0]["image"], "/img/capa.jpg")
 
     def test_lycantoons_falls_back_to_rendered_browser_dom(self):
-        from fontes.registry import _search_lycantoons
+        from mneme.sources.registry import _search_lycantoons
         class Response:
             status_code = 200
             def __init__(self, text='<html><body><div id="app"></div></body></html>'): self.text = text
@@ -243,7 +243,7 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
 class RemoteCoverRenderingTests(unittest.TestCase):
     def test_remote_results_render_source_image_url_directly(self):
         from pathlib import Path
-        html = (Path(__file__).resolve().parents[1] / "interface_web.html").read_text(encoding="utf-8")
+        html = (Path(__file__).resolve().parents[1] / "mneme" / "web" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('find(c=>c.cover_url)?.cover_url', html)
         self.assertIn('src:remoteCover', html)
         self.assertIn('referrerPolicy:"no-referrer"', html)
@@ -251,7 +251,7 @@ class RemoteCoverRenderingTests(unittest.TestCase):
 
 class LycanToonsFallbackImportRegressionTests(unittest.TestCase):
     def test_fallback_title_filter_does_not_raise_name_error_when_detail_fails(self):
-        from fontes.registry import _search_lycantoons
+        from mneme.sources.registry import _search_lycantoons
         class Response:
             status_code = 200
             text = '<a href="/series/necromante-catastrofico" title="Necromante Catastrófico"><img data-src="/cover.webp"></a>'
@@ -270,7 +270,7 @@ class LycanToonsFallbackImportRegressionTests(unittest.TestCase):
 class BrowserPolicyTests(unittest.TestCase):
     def test_illusia_playwright_mode_uses_visible_edge_for_catalog(self):
         from types import SimpleNamespace
-        from fontes.registry import _search_illusia
+        from mneme.sources.registry import _search_illusia
         launches = []
 
         class Response:
@@ -307,7 +307,7 @@ class BrowserPolicyTests(unittest.TestCase):
 
     def test_explicit_http_block_does_not_trigger_browser_fallback(self):
         from types import SimpleNamespace
-        from fontes.registry import _search_illusia
+        from mneme.sources.registry import _search_illusia
         browser_calls = []
 
         class Response:
@@ -327,7 +327,7 @@ class BrowserPolicyTests(unittest.TestCase):
 
 class RenderedFallbackTests(unittest.TestCase):
     def test_lycantoons_rendered_fallback_uses_module_user_agent(self):
-        from fontes.registry import _fetch_lycantoons_rendered
+        from mneme.sources.registry import _fetch_lycantoons_rendered
         seen = {}
 
         class Locator:

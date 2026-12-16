@@ -1,5 +1,5 @@
 import unittest
-from fila_tarefas import adicionar_tarefa
+from mneme.core.task_queue import adicionar_tarefa
 
 
 class SourceAwareQueueTests(unittest.TestCase):

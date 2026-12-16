@@ -1,5 +1,5 @@
 import unittest
-from fontes.catalog import normalize_title, group_candidates
+from mneme.sources.catalog import normalize_title, group_candidates
 
 class CatalogTests(unittest.TestCase):
     def test_normalize_title_ignores_case_accents_and_punctuation(self):

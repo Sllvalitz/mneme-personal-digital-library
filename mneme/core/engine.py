@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Núcleo legado de catálogo, download e integridade do Μνήμη.
 
-A camada `fontes.registry` despacha operações para os conectores disponíveis.
+A camada `mneme.sources.registry` despacha operações para os conectores disponíveis.
 Este módulo mantém compatibilidade com o backend LycanToons original.
 Usa Edge visível via Playwright e não contorna controles de acesso.
 """
@@ -13,8 +13,8 @@ from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlparse
-import estrutura
-estrutura.prepare_layout()
+from mneme.core import layout
+layout.prepare_layout()
 
 import requests
 try:
@@ -25,10 +25,10 @@ except ImportError:
 
 RETRYABLE_NETWORK_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, PlaywrightTimeoutError)
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[2]
 # Código/assets ficam na raiz; dados persistentes e obras ficam separados.
-ROOT = estrutura.DATA_DIR
-WORKS_ROOT = estrutura.WORKS_DIR
+ROOT = layout.DATA_DIR
+WORKS_ROOT = layout.WORKS_DIR
 CATALOGO = ROOT / "catalogo.json"
 FILA_PATH = ROOT / "fila_tarefas.json"
 SITE = "https://lycantoons.com"

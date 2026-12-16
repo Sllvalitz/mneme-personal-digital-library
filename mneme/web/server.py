@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Interface web local do Μνήμη (somente 127.0.0.1).
 
-Reaproveita mneme_core.py sem alterá-lo: mesmos limites de consumo,
+Reaproveita mneme/core/engine.py sem alterá-lo: mesmos limites de consumo,
 mesmo bloqueio persistente e mesma validação de imagens. Não contorna bloqueios.
 """
 import contextlib
@@ -28,18 +28,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-import estrutura
-estrutura.prepare_layout()
-import mneme_core as g
-import fila_tarefas as q
-import fonte_illusia as fi
-from fontes import build_registry
-from fontes.manager import SourceManager
-from fontes.discovery import inspect_source
-from fontes.catalog import group_candidates, normalize_title
+from mneme.core import layout
+layout.prepare_layout()
+from mneme.core import engine as g
+from mneme.core import task_queue as q
+from mneme.sources import illusia as fi
+from mneme.sources import build_registry
+from mneme.sources.manager import SourceManager
+from mneme.sources.discovery import inspect_source
+from mneme.sources.catalog import group_candidates, normalize_title
 
 SOURCE_REGISTRY = build_registry(g, fi)
-PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_plugins(Path(__file__).resolve().parent / "fontes" / "adapters", {"gerenciador": g, "illusia": fi})
+PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_plugins(Path(__file__).resolve().parents[1] / "sources" / "adapters", {"gerenciador": g, "illusia": fi})
 SOURCE_MANAGER = SourceManager(
     g.ROOT / "fontes_registry.json", g.ROOT / "backups" / "fontes",
     builtins=(
@@ -47,8 +47,8 @@ SOURCE_MANAGER = SourceManager(
         {"id": "illusia", "name": "Illusia", "base_url": fi.SITE, "language": "pt-BR", "adapter_id": "illusia", "status": "ready", "capabilities": ["catalog", "chapters", "text", "comments", "download", "integrity"]},
     ),
 )
-BASE = Path(__file__).resolve().parent
-HTML = BASE / "interface_web.html"
+BASE = Path(__file__).resolve().parents[2]
+HTML = Path(__file__).resolve().parent / "static" / "index.html"
 LOGO = BASE / "mneme-logo.png"
 FAVICON = BASE / "mneme-favicon.png"
 COVERS = g.ROOT / "covers"
@@ -1035,16 +1035,16 @@ class H(BaseHTTPRequestHandler):
                 code, obj = 400, {"erro": str(e)}
         elif rota == "/api/fontes/diagnosticar":
             try:
-                from fontes.diagnostico import gerar_relatorio
+                from mneme.sources.diagnostics import gerar_relatorio
                 code, obj = 200, {"ok": True, "relatorio": gerar_relatorio(str(corpo.get("base_url") or ""))}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
         elif rota in ("/api/config/ler", "/api/config/salvar"):
             try:
-                from fontes import config_web
+                from mneme.sources import source_settings
                 if rota.endswith("salvar"):
-                    config_web.salvar(corpo.get("fonte"), corpo.get("valores") or {})
-                code, obj = 200, {"ok": True, "fontes": config_web.ler()}
+                    source_settings.salvar(corpo.get("fonte"), corpo.get("valores") or {})
+                code, obj = 200, {"ok": True, "fontes": source_settings.ler()}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
         elif rota == "/api/fila/iniciar":

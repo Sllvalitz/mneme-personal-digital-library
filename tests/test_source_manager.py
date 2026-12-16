@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fontes.manager import SourceManager, normalize_base_url
-from fontes.discovery import inspect_source
+from mneme.sources.manager import SourceManager, normalize_base_url
+from mneme.sources.discovery import inspect_source
 
 
 class SourceManagerTests(unittest.TestCase):

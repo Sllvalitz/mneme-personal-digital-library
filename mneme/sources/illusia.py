@@ -7,7 +7,7 @@ página HTML. O HTML é lido em memória, o texto é extraído e sanitizado por 
 de tags permitidas, e somente o resultado limpo (texto.json) é gravado em disco.
 O HTML bruto não é guardado.
 
-Reaproveita do mneme_core: RequestController (intervalo, retry e
+Reaproveita do mneme.core.engine: RequestController (intervalo, retry e
 bloqueio persistente), DailyChapterBudget (limites), validações e quarentena.
 Esta fonte tem controlador, orçamento e bloqueio PRÓPRIOS (session_state_illusia.json
 e quota_state_illusia.json): um bloqueio aqui não trava o LycanToons e vice-versa.
@@ -25,7 +25,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
-import mneme_core as g
+from mneme.core import engine as g
 
 FONTE = "illusia"
 SITE = "https://illusia.com.br"

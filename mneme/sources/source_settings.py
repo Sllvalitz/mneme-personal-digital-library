@@ -4,7 +4,7 @@ import json
 import math
 import os
 
-import mneme_core as g
+from mneme.core import engine as g
 from . import illusia
 
 MAXIMO = 600.0

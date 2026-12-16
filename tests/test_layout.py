@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import estrutura
+from mneme.core import layout
 
 
 class LayoutMigrationTests(unittest.TestCase):
@@ -23,16 +23,16 @@ class LayoutMigrationTests(unittest.TestCase):
             (work / "ids.json").write_text("{}", encoding="utf-8")
             (base / "capitulos_extra.json").write_text("[]", encoding="utf-8")
 
-            with patch.object(estrutura, "BASE_DIR", base), \
-                 patch.object(estrutura, "DATA_DIR", data), \
-                 patch.object(estrutura, "WORKS_DIR", works):
-                first = estrutura.prepare_layout()
+            with patch.object(layout, "BASE_DIR", base), \
+                 patch.object(layout, "DATA_DIR", data), \
+                 patch.object(layout, "WORKS_DIR", works):
+                first = layout.prepare_layout()
                 self.assertTrue((data / "catalogo.json").is_file())
                 self.assertTrue((works / "obra_x" / "capitulos.json").is_file())
                 self.assertTrue((data / "imports" / "capitulos_extra.json").is_file())
                 catalog = json.loads((data / "catalogo.json").read_text(encoding="utf-8"))
                 self.assertEqual(catalog[0]["diretorio"], str((works / "obra_x").resolve()))
-                second = estrutura.prepare_layout()
+                second = layout.prepare_layout()
                 self.assertTrue(any("Movido:" in line for line in first))
                 self.assertFalse(any("Movido:" in line for line in second))
 
@@ -44,15 +44,15 @@ class LayoutMigrationTests(unittest.TestCase):
             (data / "lycantoons_leitura.json").write_text('{"lido": 1}', encoding="utf-8")
             (base / "lycantoons_metadados.json").write_text('{"meta": 1}', encoding="utf-8")
 
-            with patch.object(estrutura, "BASE_DIR", base), \
-                 patch.object(estrutura, "DATA_DIR", data), \
-                 patch.object(estrutura, "WORKS_DIR", data / "obras"):
-                estrutura.prepare_layout()
+            with patch.object(layout, "BASE_DIR", base), \
+                 patch.object(layout, "DATA_DIR", data), \
+                 patch.object(layout, "WORKS_DIR", data / "obras"):
+                layout.prepare_layout()
                 self.assertEqual((data / "mneme_leitura.json").read_text(encoding="utf-8"), '{"lido": 1}')
                 self.assertEqual((data / "mneme_metadados.json").read_text(encoding="utf-8"), '{"meta": 1}')
                 self.assertFalse((data / "lycantoons_leitura.json").exists())
                 self.assertFalse((data / "lycantoons_metadados.json").exists())
-                second = estrutura.prepare_layout()
+                second = layout.prepare_layout()
                 self.assertFalse(any("Movido:" in line for line in second))
 
     def test_does_not_overwrite_conflicting_destination(self):
@@ -62,10 +62,10 @@ class LayoutMigrationTests(unittest.TestCase):
             data.mkdir()
             (base / "fila_tarefas.json").write_text("SOURCE", encoding="utf-8")
             (data / "fila_tarefas.json").write_text("DESTINATION", encoding="utf-8")
-            with patch.object(estrutura, "BASE_DIR", base), \
-                 patch.object(estrutura, "DATA_DIR", data), \
-                 patch.object(estrutura, "WORKS_DIR", data / "obras"):
-                report = estrutura.prepare_layout()
+            with patch.object(layout, "BASE_DIR", base), \
+                 patch.object(layout, "DATA_DIR", data), \
+                 patch.object(layout, "WORKS_DIR", data / "obras"):
+                report = layout.prepare_layout()
             self.assertEqual((base / "fila_tarefas.json").read_text(), "SOURCE")
             self.assertEqual((data / "fila_tarefas.json").read_text(), "DESTINATION")
             self.assertTrue(any("CONFLITO" in line for line in report))
