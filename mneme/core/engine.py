@@ -7,12 +7,11 @@ Este módulo mantém compatibilidade com o backend LycanToons original.
 Usa Edge visível via Playwright e não contorna controles de acesso.
 """
 from __future__ import annotations
-import hashlib, json, re, sys, time, shutil, logging, threading
+import hashlib, json, re, sys, time, logging, threading
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlparse
 from mneme.core import layout
 layout.prepare_layout()
 
@@ -31,8 +30,6 @@ ROOT = layout.DATA_DIR
 WORKS_ROOT = layout.WORKS_DIR
 CATALOGO = ROOT / "catalogo.json"
 FILA_PATH = ROOT / "fila_tarefas.json"
-SITE = "https://lycantoons.com"
-API = SITE + "/api/chapters/{id}/view-pages"
 CONFIG_PATH = BASE / "config.json"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0")
@@ -40,7 +37,6 @@ HEADERS = {"User-Agent": UA, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"}
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"}
 CANCEL_DOWNLOAD = threading.Event()
 
-class DesafioCloudflare(RuntimeError): pass
 
 class SiteBlockedError(RuntimeError):
     """O servidor recusou a requisição e o bloqueio foi persistido."""
@@ -615,103 +611,20 @@ def pasta_cap(n):
 def raiz_obra(obra):
     return WORKS_ROOT / str(obra["pasta"])
 
-def migrar_estrutura_antiga():
-    """Oferece mover dados dos locais usados pelas versões anteriores."""
-    documentos = Path.home() / "Documents"
-    antigo_direto = documentos / "necromante_catastrofico"
-    antigo_catalogo_dir = documentos / "Obras"
-    antigo_catalogo = antigo_catalogo_dir / "catalogo.json"
+LOCAL_IMPORTERS = []
 
-    # Migração do gerenciador anterior, que guardava as obras em Documents\Obras.
-    if antigo_catalogo.exists() and not CATALOGO.exists():
-        try:
-            antigas = json.loads(antigo_catalogo.read_text(encoding="utf-8"))
-            if isinstance(antigas, list) and antigas:
-                print("Foi encontrado um catálogo antigo em:")
-                print(f"  {antigo_catalogo}")
-                resposta = input("Mover as pastas das obras para esta pasta Manhwas? (s/N): ").strip().lower()
-                if resposta == "s":
-                    novas = []
-                    for obra in antigas:
-                        pasta = obra.get("pasta") or nome_pasta_seguro(obra.get("nome", "Obra"), obra.get("slug", "obra"))
-                        origem = Path(obra.get("diretorio") or (antigo_catalogo_dir / pasta))
-                        destino = WORKS_ROOT / pasta
-                        if origem.exists() and origem.resolve() != destino.resolve():
-                            if destino.exists():
-                                raise RuntimeError(f"Já existe uma pasta de destino: {destino}. Nada foi sobrescrito.")
-                            shutil.move(str(origem), str(destino))
-                        obra["pasta"] = pasta
-                        obra["diretorio"] = str(destino)
-                        novas.append(obra)
-                    salvar_catalogo(novas)
-                    print("Migração do catálogo antigo concluída.")
-                    return novas
-        except Exception as e:
-            print(f"Migração do catálogo antigo não concluída: {e}")
 
-    # Migração do primeiro downloader, que salvava a obra diretamente em Documents.
-    if antigo_direto.exists() and (antigo_direto / "capitulos.json").exists():
-        destino = WORKS_ROOT / "Necromante_Catastrofico_necromante-catastrofico"
-        print("Foi encontrada a pasta antiga da obra Necromante Catastrófico:")
-        print(f"  {antigo_direto}")
-        if destino.exists():
-            print(f"A pasta de destino já existe; não movi nem sobrescrevi nada: {destino}")
-            return []
-        resposta = input("Mover essa pasta para Manhwas? (s/N): ").strip().lower()
-        if resposta == "s":
-            shutil.move(str(antigo_direto), str(destino))
-            caps = json.loads((destino / "capitulos.json").read_text(encoding="utf-8-sig"))
-            obra = {"id": "24", "slug": "necromante-catastrofico",
-                    "nome": "Necromante Catastrófico",
-                    "url": SITE + "/series/necromante-catastrofico", "fonte": "lycantoons",
-                    "pasta": destino.name, "diretorio": str(destino),
-                    "adicionada_em": datetime.now(timezone.utc).isoformat()}
-            salvar_catalogo([obra])
-            print("Pasta movida e obra cadastrada. Os arquivos não foram modificados.")
-            return [obra]
-    return []
+def register_local_importer(importer):
+    """Registra uma função `importer(works_root) -> list[dict]` que reconhece obras já existentes em disco."""
+    if importer not in LOCAL_IMPORTERS:
+        LOCAL_IMPORTERS.append(importer)
 
 
 def descobrir_obras_locais():
-    """Reconhece mapas já existentes na raiz sem mover nem alterar seus arquivos."""
+    """Pergunta a cada adaptador registrado quais pastas de obras ele reconhece."""
     encontradas = []
-    conhecidos = {
-        "necromante_catastrofico": {
-            "slug": "necromante-catastrofico",
-            "nome": "Necromante Catastrófico",
-            # ID da série já identificado na configuração do downloader anterior.
-            "id": "24",
-        }
-    }
-    WORKS_ROOT.mkdir(parents=True, exist_ok=True)
-    for pasta in sorted(WORKS_ROOT.iterdir(), key=lambda x: x.name.casefold()):
-        if not pasta.is_dir() or pasta.name.startswith("."):
-            continue
-        mapa = pasta / "capitulos.json"
-        ids = pasta / "ids.json"
-        if not mapa.is_file() or not ids.is_file():
-            continue
-        try:
-            caps = json.loads(mapa.read_text(encoding="utf-8-sig"))
-            relacao = json.loads(ids.read_text(encoding="utf-8-sig"))
-            if not isinstance(caps, list) or not caps or not isinstance(relacao, dict):
-                continue
-            if not all(isinstance(c, dict) and "id" in c and "numero" in c for c in caps):
-                continue
-        except (OSError, json.JSONDecodeError, TypeError):
-            continue
-
-        dados = conhecidos.get(pasta.name.casefold(), {})
-        slug = dados.get("slug") or pasta.name.casefold().replace("_", "-").replace(" ", "-")
-        nome = dados.get("nome") or re.sub(r"[_-]+", " ", pasta.name).strip().title()
-        serie_id = dados.get("id") or f"local:{slug}"
-        encontradas.append({
-            "id": str(serie_id), "slug": slug, "nome": nome,
-            "url": f"{SITE}/series/{slug}", "fonte": "lycantoons", "pasta": pasta.name,
-            "diretorio": str(pasta.resolve()),
-            "adicionada_em": datetime.now(timezone.utc).isoformat(),
-            "origem_importacao": "mapa local existente",
-        })
+    for importer in LOCAL_IMPORTERS:
+        encontradas.extend(importer(WORKS_ROOT))
     return encontradas
 
 
@@ -744,11 +657,6 @@ def carregar_catalogo():
         for obra in novas:
             print(f"  - {obra['nome']} ({obra['pasta']})")
 
-    if not dados and not CATALOGO.exists():
-        # Mantém compatibilidade com versões antigas somente quando não há mapas na raiz.
-        migradas = migrar_estrutura_antiga()
-        if migradas:
-            return migradas
     return dados
 
 def salvar_catalogo(obras):
@@ -756,69 +664,6 @@ def salvar_catalogo(obras):
     tmp = CATALOGO.with_suffix(".tmp")
     tmp.write_text(json.dumps(obras, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(CATALOGO)
-
-def extrair_series(html):
-    partes = re.findall(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', html)
-    texto = ""
-    for parte in partes:
-        try: texto += json.loads('"' + parte + '"')
-        except ValueError: pass
-    m = re.search(r'"seriesData":', texto)
-    if not m: raise RuntimeError("Não encontrei os dados da obra no HTML. O formato da página pode ter mudado.")
-    obj, _ = json.JSONDecoder().raw_decode(texto, m.end())
-    if not isinstance(obj, dict) or not obj.get("id") or not isinstance(obj.get("capitulos"), list):
-        raise RuntimeError("Os dados da obra vieram em formato inesperado.")
-    caps = sorted(obj["capitulos"], key=lambda c: float(c["numero"]))
-    if not caps: raise RuntimeError("A obra não possui capítulos listados.")
-    return obj, caps
-
-def normalizar_link(link):
-    link = link.strip()
-    p = urlparse(link)
-    if p.scheme not in ("http", "https") or p.netloc.lower() not in ("lycantoons.com", "www.lycantoons.com"):
-        raise ValueError("Cole um link válido de uma obra em lycantoons.com.")
-    partes = [x for x in p.path.split("/") if x]
-    if len(partes) < 2 or partes[0] != "series":
-        raise ValueError("O link precisa apontar para /series/SLUG (ou /series/SLUG/1).")
-    slug = partes[1]
-    return f"{SITE}/series/{slug}/1", slug
-
-def obter_mapa(link):
-    url, slug = normalizar_link(link)
-    html = None
-    erro_online = None
-    try:
-        r = REQUEST_CONTROLLER.execute_with_retry("mapa_da_obra", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-        if r.status_code in (403, 429, 503):
-            raise DesafioCloudflare(f"O site recusou a consulta do mapa (HTTP {r.status_code}).")
-        r.raise_for_status()
-        html = r.text
-        # Se a resposta não contiver os dados esperados, permite usar o HTML salvo manualmente.
-        try:
-            obj, caps = extrair_series(html)
-        except Exception as e:
-            erro_online = e
-            obj = caps = None
-    except Exception as e:
-        erro_online = e
-        obj = caps = None
-
-    if obj is None or caps is None:
-        print(f"\nNão consegui extrair o mapa diretamente: {erro_online}")
-        print("Se você já salvou o HTML da página da obra pelo navegador, informe o caminho do arquivo.")
-        caminho = input("Arquivo HTML (ENTER para cancelar): ").strip().strip('"')
-        if not caminho:
-            if isinstance(erro_online, (DesafioCloudflare, SiteBlockedError, PersistentBlockError)):
-                raise erro_online
-            raise RuntimeError("Consulta do mapa cancelada ou HTML local não fornecido.")
-        arquivo = Path(caminho).expanduser()
-        if not arquivo.is_file():
-            raise FileNotFoundError(f"Arquivo HTML não encontrado: {arquivo}")
-        html = arquivo.read_text(encoding="utf-8", errors="replace")
-        obj, caps = extrair_series(html)
-
-    nome = str(obj.get("nome") or obj.get("titulo") or slug.replace("-", " ").title())
-    return {"id": str(obj["id"]), "slug": slug, "nome": nome, "url": f"{SITE}/series/{slug}", "fonte": "lycantoons", "capitulos": caps}
 
 def nome_pasta_seguro(nome, slug):
     base = re.sub(r"[^\w.-]+", "_", nome, flags=re.UNICODE).strip("._")[:55]
@@ -1019,35 +864,6 @@ def verificar_obra(obra, detalhado=True):
                 else: print(f"  Cap. {n}: {feitos}/{total} páginas; faltam {', '.join(map(str, resto[0][:15]))}{'...' if len(resto[0])>15 else ''}")
     return completos, incompletos, sem_dados
 
-def api_dados(c, raiz, page=None):
-    cache = raiz / "api_cache" / f"{c['id']}.json"
-    if cache.exists():
-        dados = json.loads(cache.read_text(encoding="utf-8-sig"))
-    elif page is not None:
-        r = REQUEST_CONTROLLER.execute_with_retry("api_capitulo", lambda: page.goto(API.format(id=c["id"]), wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-        if r is None or r.status != 200:
-            status = r.status if r else "sem resposta"
-            raise RuntimeError(f"API não disponível (HTTP {status}).")
-        ct = (r.headers.get("content-type") or "").lower()
-        if "json" not in ct: raise RuntimeError(f"A API não retornou JSON (Content-Type: {ct}).")
-        dados = r.json()
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-    else:
-        response = REQUEST_CONTROLLER.execute_with_retry("api_capitulo_http", lambda: requests.get(API.format(id=c["id"]), headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-        if response.status_code in (403,429,503):
-            REQUEST_CONTROLLER.activate_block("api_capitulo_http", response.status_code, "A fonte recusou o acesso à API do capítulo.")
-            raise RuntimeError(f"HTTP {response.status_code}: acesso recusado.")
-        response.raise_for_status()
-        if "json" not in (response.headers.get("content-type") or "").lower():
-            raise RuntimeError("A API não retornou JSON.")
-        dados=response.json()
-        cache.parent.mkdir(parents=True,exist_ok=True)
-        cache.write_text(json.dumps(dados,ensure_ascii=False,indent=2),encoding="utf-8")
-    if not isinstance(dados, dict) or not isinstance(dados.get("pages"), list) or not dados["pages"]:
-        raise RuntimeError("Resposta da API inválida ou sem páginas.")
-    return dados["pages"]
-
 def detectar_ext(dados):
     if dados[:3] == b"\xff\xd8\xff": return ".jpg"
     if dados[:8] == b"\x89PNG\r\n\x1a\n": return ".png"
@@ -1071,7 +887,14 @@ def filtrar_capitulos_intervalo(capitulos, intervalo=None):
     return [c for c in ordenados if inicio <= float(c["numero"]) <= fim]
 
 
-def baixar_obra(obra, intervalo=None, engine="playwright", fallback_playwright=True):
+def baixar_obra(obra, intervalo=None, engine="playwright", fallback_playwright=True, pages_provider=None):
+    """Baixa os capítulos de uma obra em imagens.
+
+    `pages_provider(capitulo, raiz_da_obra, page)` devolve as URLs das páginas do capítulo; quem sabe
+    consultar o site é o adaptador. `page` é a aba do navegador quando o mecanismo é o Playwright.
+    """
+    if pages_provider is None:
+        raise ValueError("baixar_obra precisa de pages_provider (função do adaptador que lista as páginas do capítulo).")
     CANCEL_DOWNLOAD.clear()
     if (engine == "playwright" or fallback_playwright) and sync_playwright is None:
         print("Playwright não instalado. Execute: python -m pip install playwright")
@@ -1129,12 +952,12 @@ def baixar_obra(obra, intervalo=None, engine="playwright", fallback_playwright=T
                   f"(dia: {budget['used']}/{budget['limit']} | 6h: {budget['window_used']}/{budget['window_limit']})")
             try:
                 try:
-                    urls = api_dados(c, raiz, page if engine == "playwright" else None)
+                    urls = pages_provider(c, raiz, page if engine == "playwright" else None)
                 except Exception as api_exc:
                     msg=str(api_exc).casefold()
                     denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
                     if engine != "native" or not fallback_playwright or denied: raise
-                    urls = api_dados(c, raiz, ensure_browser())
+                    urls = pages_provider(c, raiz, ensure_browser())
                 painel.start_chapter(pos, total, n, len(urls), budget)
                 print()
                 baixadas = 0

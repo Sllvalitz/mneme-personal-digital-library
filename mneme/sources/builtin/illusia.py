@@ -19,6 +19,7 @@ import hashlib
 import html as _html
 import json
 import re
+import sys
 import threading
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -26,6 +27,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from mneme.core import engine as g
+from mneme.sources.registry import SourceAdapter
+from mneme.sources import web_fetch as _web
+from mneme.sources.web_fetch import (
+    _SearchHTMLParser, _clean_catalog_title, _fetch_metadata_with_engine, _fetch_search, _is_access_denial,
+)
 
 FONTE = "illusia"
 SITE = "https://illusia.com.br"
@@ -960,3 +966,67 @@ def baixar_obra(obra, intervalo=None, engine="native", fallback_playwright=True)
         finally:
             if pw is not None:
                 pw.stop()
+
+
+def _search_illusia(module, query, engine="native", fallback_playwright=True):
+    """Pesquisa histórias WordPress; fallback navegador por fonte, sem consentimento implícito."""
+    import re
+    from urllib.parse import urljoin, urlparse
+    base=module.SITE.rstrip("/") + "/"
+    if engine == "playwright":
+        html=_web._browser_html(module,base,{"s":query,"post_type":"fcn_story"})
+        parser=_SearchHTMLParser(); parser.feed(html); parser.close(); links=parser.links
+    else:
+        try:
+            links=_fetch_search(module,base,{"s":query,"post_type":"fcn_story"})
+        except Exception as exc:
+            if not fallback_playwright or _is_access_denial(exc): raise
+            html=_web._browser_html(module,base,{"s":query,"post_type":"fcn_story"})
+            parser=_SearchHTMLParser(); parser.feed(html); parser.close(); links=parser.links
+        if not any("/story/" in str(x.get("url") or "") for x in links) and fallback_playwright:
+            html=_web._browser_html(module,base,{"s":query,"post_type":"fcn_story"})
+            parser=_SearchHTMLParser(); parser.feed(html); parser.close(); links=parser.links
+    out=[]; seen=set()
+    for item in links:
+        url=urljoin(base,item.get("url") or "")
+        parsed=urlparse(url); parts=[x for x in parsed.path.split("/") if x]
+        if parsed.hostname not in {"illusia.com.br","www.illusia.com.br"} or len(parts)<2 or parts[0]!="story": continue
+        canonical=f"https://illusia.com.br/story/{parts[1]}/"
+        if canonical in seen: continue
+        seen.add(canonical)
+        raw_title=item.get("text") or item.get("alt") or item.get("title")
+        title=_clean_catalog_title(raw_title); cover=item.get("image") or ""; description=""; age=False
+        if not title or not cover or re.search(r"\bcapa\s*$",str(raw_title or ""),re.I):
+            try:
+                detail=_fetch_metadata_with_engine(module,canonical,engine,fallback_playwright)
+                title=detail.get("title") or title; cover=cover or detail.get("cover_url") or ""
+                description=detail.get("description") or ""; age=bool(detail.get("requires_age_confirmation"))
+                if age and not title: continue
+            except Exception as exc:
+                if _is_access_denial(exc): raise
+        if not title: continue
+        out.append({"title":title,"url":canonical,"cover_url":urljoin(canonical,cover) if cover else None,"description":description or None,"requires_age_confirmation":age,"content_type":"novel"})
+    return out[:30]
+
+
+def create_adapter(core=None):
+    """Cria o adaptador do Illusia. O núcleo já é importado por este módulo; `core` existe
+    apenas para manter a mesma assinatura dos demais adaptadores."""
+    module = sys.modules[__name__]
+
+    def metadata(work, engine="native", fallback_playwright=True):
+        return obter_mapa(str((work or {}).get("url") or ""), engine=engine,
+                          fallback_playwright=fallback_playwright)["metadados"]
+
+    return SourceAdapter(
+        source_id=FONTE, display_name="Illusia", content_kind="text",
+        supports_comments=True, _module=module,
+        _controller_getter=controlador, _budget_getter=orcamento,
+        _url_detector=eh_link_illusia, _work_detector=eh_obra_illusia,
+        _map_getter=obter_mapa,
+        _download=lambda work, interval, **kw: baixar_obra(work, intervalo=interval, **kw),
+        _verify=lambda work, detalhado=True: verificar_obra(work, detalhado=detalhado),
+        _reconcile=lambda work, aplicar=False: reconciliar_obra(work, aplicar=aplicar),
+        text_filename=ARQ_TEXTO, comments_filename=ARQ_COMENTARIOS,
+        _search_catalog=lambda query, **kw: _search_illusia(module, query, **kw),
+        _metadata_getter=metadata)

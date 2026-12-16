@@ -19,7 +19,8 @@ import requests
 
 from .discovery import UA, TIMEOUT, MAX_BYTES, _public_host
 from .manager import normalize_base_url
-from .registry import SourceAdapter, _marcador_de_bloqueio
+from .registry import SourceAdapter
+from .web_fetch import _marcador_de_bloqueio
 
 PAUSA = 5
 OBRA = re.compile(r"/(manga|manhwa|manhua|series|serie|obra|story|comic|title|novel)s?/[^/]+", re.I)

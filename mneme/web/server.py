@@ -32,18 +32,19 @@ from mneme.core import layout
 layout.prepare_layout()
 from mneme.core import engine as g
 from mneme.core import task_queue as q
-from mneme.sources import illusia as fi
+from mneme.sources.builtin import illusia as fi
+from mneme.sources.builtin import lycantoons
 from mneme.sources import build_registry
 from mneme.sources.manager import SourceManager
 from mneme.sources.discovery import inspect_source
 from mneme.sources.catalog import group_candidates, normalize_title
 
-SOURCE_REGISTRY = build_registry(g, fi)
+SOURCE_REGISTRY = build_registry(g)
 PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_plugins(Path(__file__).resolve().parents[1] / "sources" / "adapters", {"gerenciador": g, "illusia": fi})
 SOURCE_MANAGER = SourceManager(
     g.ROOT / "fontes_registry.json", g.ROOT / "backups" / "fontes",
     builtins=(
-        {"id": "lycantoons", "name": "LycanToons", "base_url": g.SITE, "language": "pt-BR", "adapter_id": "lycantoons", "status": "ready", "capabilities": ["catalog", "chapters", "images", "download", "integrity"]},
+        {"id": "lycantoons", "name": "LycanToons", "base_url": lycantoons.SITE, "language": "pt-BR", "adapter_id": "lycantoons", "status": "ready", "capabilities": ["catalog", "chapters", "images", "download", "integrity"]},
         {"id": "illusia", "name": "Illusia", "base_url": fi.SITE, "language": "pt-BR", "adapter_id": "illusia", "status": "ready", "capabilities": ["catalog", "chapters", "text", "comments", "download", "integrity"]},
     ),
 )

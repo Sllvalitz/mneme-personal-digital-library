@@ -5,7 +5,7 @@ import math
 import os
 
 from mneme.core import engine as g
-from . import illusia
+from .builtin import illusia
 
 MAXIMO = 600.0
 
