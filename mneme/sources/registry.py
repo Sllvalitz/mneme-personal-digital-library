@@ -32,17 +32,17 @@ class SourceAdapter:
     _search_catalog: object = None
     _metadata_getter: object = None
 
-    def combina_obra(self, work: dict) -> bool:
+    def matches_work(self, work: dict) -> bool:
         if self._work_detector:
             return bool(self._work_detector(work))
         return str((work or {}).get("fonte") or "lycantoons").casefold() == self.source_id
 
-    def combina_url(self, url: str) -> bool:
+    def matches_url(self, url: str) -> bool:
         return bool(self._url_detector(url))
 
-    def controlador(self): return self._controller_getter()
-    def orcamento(self): return self._budget_getter()
-    def obter_mapa(self, url: str, engine="native", fallback_playwright=True):
+    def controller(self): return self._controller_getter()
+    def budget(self): return self._budget_getter()
+    def get_map(self, url: str, engine="native", fallback_playwright=True):
         try:
             return self._map_getter(url, engine=engine, fallback_playwright=fallback_playwright)
         except TypeError as exc:
@@ -53,7 +53,7 @@ class SourceAdapter:
     def supports_catalog_search(self):
         return callable(self._search_catalog)
 
-    def pesquisar_catalogo(self, query: str, engine="native", fallback_playwright=True):
+    def search_catalog(self, query: str, engine="native", fallback_playwright=True):
         if not self._search_catalog:
             raise NotImplementedError(f"A fonte {self.source_id} não implementa pesquisa de catálogo.")
         try:
@@ -70,12 +70,12 @@ class SourceAdapter:
                 continue
             title = str(item.get("title") or item.get("nome") or "").strip()[:300]
             url = str(item.get("url") or "").strip()
-            if not title or not url or not self.combina_url(url):
+            if not title or not url or not self.matches_url(url):
                 continue
             clean.append({**item, "title": title, "url": url, "source_id": self.source_id,
                           "source_name": self.display_name})
         return clean
-    def obter_metadados(self, work: dict, engine="native", fallback_playwright=True):
+    def get_metadata(self, work: dict, engine="native", fallback_playwright=True):
         if not self._metadata_getter:
             raise NotImplementedError(f"A fonte {self.source_id} não implementa metadados.")
         try:
@@ -84,27 +84,27 @@ class SourceAdapter:
             if "unexpected keyword" in str(exc):
                 raise RuntimeError(f"O adaptador {self.source_id} não implementa mecanismo/fallback para metadados.") from exc
             raise
-    def baixar(self, work: dict, intervalo=None, engine="native", fallback_playwright=True):
+    def download(self, work: dict, interval=None, engine="native", fallback_playwright=True):
         try:
-            return self._download(work, intervalo, engine=engine, fallback_playwright=fallback_playwright)
+            return self._download(work, interval, engine=engine, fallback_playwright=fallback_playwright)
         except TypeError as exc:
             if "unexpected keyword" in str(exc):
                 raise RuntimeError(f"O adaptador {self.source_id} não implementa mecanismo/fallback para downloads.") from exc
             raise
-    def verificar_obra(self, work: dict, detalhado=True): return self._verify(work, detalhado=detalhado)
-    def reconciliar_obra(self, work: dict, aplicar=False): return self._reconcile(work, aplicar=aplicar)
+    def verify_work(self, work: dict, detailed=True): return self._verify(work, detailed=detailed)
+    def reconcile_work(self, work: dict, apply=False): return self._reconcile(work, apply=apply)
 
-    def validar_texto(self, folder):
+    def validate_text(self, folder):
         if self.content_kind != "text": raise TypeError("Esta fonte não fornece capítulos textuais.")
-        return self._module.validar_texto(folder)
+        return self._module.validate_text(folder)
 
-    def ler_texto(self, folder):
+    def read_text_content(self, folder):
         if self.content_kind != "text": raise TypeError("Esta fonte não fornece capítulos textuais.")
-        return self._module.ler_texto(folder)
+        return self._module.read_text_content(folder)
 
-    def ler_comentarios(self, folder):
+    def read_comments(self, folder):
         if not self.supports_comments: return None
-        return self._module.ler_comentarios(folder)
+        return self._module.read_comments(folder)
 
 
 class SourceRegistry:
@@ -141,7 +141,7 @@ class SourceRegistry:
         parsed = urlparse(str(url or ""))
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("Informe uma URL HTTP/HTTPS válida da página inicial de uma obra.")
-        matches = [a for a in self._adapters if a.combina_url(url)]
+        matches = [a for a in self._adapters if a.matches_url(url)]
         if len(matches) != 1:
             raise LookupError("Nenhum adaptador compatível foi registrado para este domínio.")
         return matches[0]

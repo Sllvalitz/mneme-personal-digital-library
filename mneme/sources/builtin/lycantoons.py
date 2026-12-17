@@ -26,15 +26,15 @@ SOURCE_ID = "lycantoons"
 HOSTS = {"lycantoons.com", "www.lycantoons.com"}
 
 
-def extrair_series(html):
-    partes = re.findall(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', html)
-    texto = ""
-    for parte in partes:
-        try: texto += json.loads('"' + parte + '"')
+def extract_series(html):
+    parts_list = re.findall(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', html)
+    text = ""
+    for part in parts_list:
+        try: text += json.loads('"' + part + '"')
         except ValueError: pass
-    m = re.search(r'"seriesData":', texto)
+    m = re.search(r'"seriesData":', text)
     if not m: raise RuntimeError("Não encontrei os dados da obra no HTML. O formato da página pode ter mudado.")
-    obj, _ = json.JSONDecoder().raw_decode(texto, m.end())
+    obj, _ = json.JSONDecoder().raw_decode(text, m.end())
     if not isinstance(obj, dict) or not obj.get("id") or not isinstance(obj.get("capitulos"), list):
         raise RuntimeError("Os dados da obra vieram em formato inesperado.")
     caps = sorted(obj["capitulos"], key=lambda c: float(c["numero"]))
@@ -42,22 +42,22 @@ def extrair_series(html):
     return obj, caps
 
 
-def normalizar_link(link):
+def normalize_link(link):
     link = link.strip()
     p = urlparse(link)
     if p.scheme not in ("http", "https") or p.netloc.lower() not in ("lycantoons.com", "www.lycantoons.com"):
         raise ValueError("Cole um link válido de uma obra em lycantoons.com.")
-    partes = [x for x in p.path.split("/") if x]
-    if len(partes) < 2 or partes[0] != "series":
+    parts_list = [x for x in p.path.split("/") if x]
+    if len(parts_list) < 2 or parts_list[0] != "series":
         raise ValueError("O link precisa apontar para /series/SLUG (ou /series/SLUG/1).")
-    slug = partes[1]
+    slug = parts_list[1]
     return f"{SITE}/series/{slug}/1", slug
 
 
-def api_dados(core, c, raiz, page=None):
-    cache = raiz / "api_cache" / f"{c['id']}.json"
+def api_pages(core, c, root_dir, page=None):
+    cache = root_dir / "api_cache" / f"{c['id']}.json"
     if cache.exists():
-        dados = json.loads(cache.read_text(encoding="utf-8-sig"))
+        data = json.loads(cache.read_text(encoding="utf-8-sig"))
     elif page is not None:
         r = core.REQUEST_CONTROLLER.execute_with_retry("api_capitulo", lambda: page.goto(API.format(id=c["id"]), wait_until="domcontentloaded", timeout=core.CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
         if r is None or r.status != 200:
@@ -65,9 +65,9 @@ def api_dados(core, c, raiz, page=None):
             raise RuntimeError(f"API não disponível (HTTP {status}).")
         ct = (r.headers.get("content-type") or "").lower()
         if "json" not in ct: raise RuntimeError(f"A API não retornou JSON (Content-Type: {ct}).")
-        dados = r.json()
+        data = r.json()
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+        cache.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     else:
         response = core.REQUEST_CONTROLLER.execute_with_retry("api_capitulo_http", lambda: core.requests.get(API.format(id=c["id"]), headers=core.HEADERS, timeout=core.CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
         if response.status_code in (403,429,503):
@@ -76,18 +76,18 @@ def api_dados(core, c, raiz, page=None):
         response.raise_for_status()
         if "json" not in (response.headers.get("content-type") or "").lower():
             raise RuntimeError("A API não retornou JSON.")
-        dados=response.json()
+        data=response.json()
         cache.parent.mkdir(parents=True,exist_ok=True)
-        cache.write_text(json.dumps(dados,ensure_ascii=False,indent=2),encoding="utf-8")
-    if not isinstance(dados, dict) or not isinstance(dados.get("pages"), list) or not dados["pages"]:
+        cache.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+    if not isinstance(data, dict) or not isinstance(data.get("pages"), list) or not data["pages"]:
         raise RuntimeError("Resposta da API inválida ou sem páginas.")
-    return dados["pages"]
+    return data["pages"]
 
 
-def descobrir_obras_locais(works_root):
+def discover_local_works(works_root):
     """Reconhece mapas já existentes na raiz sem mover nem alterar seus arquivos."""
-    encontradas = []
-    conhecidos = {
+    found_works = []
+    known_works = {
         "necromante_catastrofico": {
             "slug": "necromante-catastrofico",
             "nome": "Necromante Catastrófico",
@@ -96,35 +96,35 @@ def descobrir_obras_locais(works_root):
         }
     }
     works_root.mkdir(parents=True, exist_ok=True)
-    for pasta in sorted(works_root.iterdir(), key=lambda x: x.name.casefold()):
-        if not pasta.is_dir() or pasta.name.startswith("."):
+    for folder_path in sorted(works_root.iterdir(), key=lambda x: x.name.casefold()):
+        if not folder_path.is_dir() or folder_path.name.startswith("."):
             continue
-        mapa = pasta / "capitulos.json"
-        ids = pasta / "ids.json"
-        if not mapa.is_file() or not ids.is_file():
+        chapter_map = folder_path / "capitulos.json"
+        ids = folder_path / "ids.json"
+        if not chapter_map.is_file() or not ids.is_file():
             continue
         try:
-            caps = json.loads(mapa.read_text(encoding="utf-8-sig"))
-            relacao = json.loads(ids.read_text(encoding="utf-8-sig"))
-            if not isinstance(caps, list) or not caps or not isinstance(relacao, dict):
+            caps = json.loads(chapter_map.read_text(encoding="utf-8-sig"))
+            id_map = json.loads(ids.read_text(encoding="utf-8-sig"))
+            if not isinstance(caps, list) or not caps or not isinstance(id_map, dict):
                 continue
             if not all(isinstance(c, dict) and "id" in c and "numero" in c for c in caps):
                 continue
         except (OSError, json.JSONDecodeError, TypeError):
             continue
 
-        dados = conhecidos.get(pasta.name.casefold(), {})
-        slug = dados.get("slug") or pasta.name.casefold().replace("_", "-").replace(" ", "-")
-        nome = dados.get("nome") or re.sub(r"[_-]+", " ", pasta.name).strip().title()
-        serie_id = dados.get("id") or f"local:{slug}"
-        encontradas.append({
-            "id": str(serie_id), "slug": slug, "nome": nome,
-            "url": f"{SITE}/series/{slug}", "fonte": "lycantoons", "pasta": pasta.name,
-            "diretorio": str(pasta.resolve()),
+        data = known_works.get(folder_path.name.casefold(), {})
+        slug = data.get("slug") or folder_path.name.casefold().replace("_", "-").replace(" ", "-")
+        name_value = data.get("nome") or re.sub(r"[_-]+", " ", folder_path.name).strip().title()
+        series_id = data.get("id") or f"local:{slug}"
+        found_works.append({
+            "id": str(series_id), "slug": slug, "nome": name_value,
+            "url": f"{SITE}/series/{slug}", "fonte": "lycantoons", "pasta": folder_path.name,
+            "diretorio": str(folder_path.resolve()),
             "adicionada_em": datetime.now(timezone.utc).isoformat(),
             "origem_importacao": "mapa local existente",
         })
-    return encontradas
+    return found_works
 
 
 def _fetch_lycantoons_rendered(module, query):
@@ -217,11 +217,11 @@ def matches_url(url):
 
 
 def fetch_map(site, url, engine="native", fallback_playwright=True):
-    normalized, slug = normalizar_link(str(url))
+    normalized, slug = normalize_link(str(url))
     ctrl = site.REQUEST_CONTROLLER
 
     def parse(html):
-        obj, chapters = extrair_series(html)
+        obj, chapters = extract_series(html)
         return {"id": str(obj["id"]), "slug": slug,
                 "nome": str(obj.get("nome") or obj.get("titulo") or slug),
                 "url": f"{SITE}/series/{slug}", "capitulos": chapters}
@@ -246,7 +246,7 @@ def fetch_map(site, url, engine="native", fallback_playwright=True):
         try:
             return parse(_browser_html(site, normalized))
         except Exception as browser_error:
-            browser_error.erro_nativo = f"{type(exc).__name__}: {exc}"
+            browser_error.native_error = f"{type(exc).__name__}: {exc}"
             raise
 
 
@@ -257,10 +257,10 @@ def fetch_metadata(site, work, engine="native", fallback_playwright=True):
 def create_adapter(core):
     """Cria o adaptador do LycanToons sobre o núcleo `core` (mneme.core.engine)."""
     site = _SiteModule(core, SITE=SITE)
-    core.register_local_importer(descobrir_obras_locais)
+    core.register_local_importer(discover_local_works)
 
     def pages_provider(chapter, root, page=None):
-        return api_dados(site, chapter, root, page)
+        return api_pages(site, chapter, root, page)
 
     return SourceAdapter(
         source_id=SOURCE_ID, display_name="LycanToons", content_kind="images",
@@ -271,10 +271,10 @@ def create_adapter(core):
         _work_detector=lambda work: str((work or {}).get("fonte") or SOURCE_ID).casefold() == SOURCE_ID,
         _map_getter=lambda url, engine="native", fallback_playwright=True: fetch_map(
             site, url, engine=engine, fallback_playwright=fallback_playwright),
-        _download=lambda work, interval, **kw: core.baixar_obra(
-            work, intervalo=interval, pages_provider=pages_provider, **kw),
-        _verify=lambda work, detalhado=True: core.verificar_obra(work, detalhado=detalhado),
-        _reconcile=lambda work, aplicar=False: core.reconciliar_obra(work, aplicar=aplicar),
+        _download=lambda work, interval, **kw: core.download_work(
+            work, interval=interval, pages_provider=pages_provider, **kw),
+        _verify=lambda work, detailed=True: core.verify_work(work, detailed=detailed),
+        _reconcile=lambda work, apply=False: core.reconcile_work(work, apply=apply),
         _search_catalog=lambda query, **kw: _search_lycantoons(site, query, **kw),
         _metadata_getter=lambda work, engine="native", fallback_playwright=True: fetch_metadata(
             site, work, engine=engine, fallback_playwright=fallback_playwright))

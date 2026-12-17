@@ -28,8 +28,8 @@ BASE = Path(__file__).resolve().parents[2]
 # Código/assets ficam na raiz; dados persistentes e obras ficam separados.
 ROOT = layout.DATA_DIR
 WORKS_ROOT = layout.WORKS_DIR
-CATALOGO = ROOT / "catalogo.json"
-FILA_PATH = ROOT / "fila_tarefas.json"
+CATALOG_PATH = ROOT / "catalogo.json"
+QUEUE_PATH = ROOT / "fila_tarefas.json"
 CONFIG_PATH = BASE / "config.json"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0")
@@ -69,7 +69,7 @@ class JsonLineFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
-def configurar_logging(config, root=ROOT):
+def configure_logging(config, root=ROOT):
     """Configura log rotativo JSONL; falha visivelmente se não puder persistir logs."""
     section = config["logging"]
     logger = logging.getLogger("mneme")
@@ -306,7 +306,7 @@ DEFAULT_CONFIG = {
 }
 
 
-def _validar_config(config):
+def _validate_config(config):
     """Valida esquema e limites; não aceita chaves desconhecidas silenciosamente."""
     if not isinstance(config, dict) or set(config) != set(DEFAULT_CONFIG):
         raise ValueError("config.json: seções inválidas. Esperadas: requests, retry, timeouts, download, limits e logging.")
@@ -342,7 +342,7 @@ def _validar_config(config):
     return config
 
 
-def carregar_config(path=CONFIG_PATH):
+def load_config(path=CONFIG_PATH):
     """Carrega config.json; cria defaults somente quando o arquivo não existe."""
     path = Path(path)
     if not path.exists():
@@ -354,7 +354,7 @@ def carregar_config(path=CONFIG_PATH):
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Não foi possível ler {path.name}: {exc}. Corrija o arquivo; nenhuma configuração padrão será aplicada silenciosamente.") from exc
     try:
-        return _validar_config(config)
+        return _validate_config(config)
     except ValueError as exc:
         raise RuntimeError(str(exc) + " Nenhuma requisição será iniciada até corrigir o arquivo.") from exc
 
@@ -501,8 +501,8 @@ class DailyChapterBudget:
         return result
 
 
-CONFIG = carregar_config()
-LOGGER = configurar_logging(CONFIG, ROOT)
+CONFIG = load_config()
+LOGGER = configure_logging(CONFIG, ROOT)
 log_event("info", "program_initialized", "Mneme iniciado", operation="startup")
 DAILY_BUDGET = DailyChapterBudget(
     ROOT / "quota_state.json", CONFIG["limits"]["daily_chapter_limit"],
@@ -517,17 +517,17 @@ REQUEST_CONTROLLER = RequestController(
 )
 
 
-def pausa(seconds):
+def pause(seconds):
     """Pausa fixa entre operações locais de download; não simula comportamento humano."""
     seconds = float(seconds)
     if seconds > 0:
         time.sleep(seconds)
 
-def iniciar_status_pagina(indice, total):
+def start_page_status(index_number, total):
     """Exibe a confirmação clássica antes de obter uma página no Edge."""
-    print(f"  Página {indice}/{total}: obtendo no Edge...", end=" ", flush=True)
+    print(f"  Página {index_number}/{total}: obtendo no Edge...", end=" ", flush=True)
 
-def finalizar_status_pagina():
+def finish_page_status():
     """Fecha a linha clássica de confirmação após validar e salvar a imagem."""
     print("OK", flush=True)
 class DownloadProgress:
@@ -550,8 +550,8 @@ class DownloadProgress:
     @staticmethod
     def _duration(seconds):
         seconds = max(0, int(seconds))
-        hours, rem = divmod(seconds, 3600)
-        minutes, secs = divmod(rem, 60)
+        hours, removed_count = divmod(seconds, 3600)
+        minutes, secs = divmod(removed_count, 60)
         return f"{hours:02d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
     def _render(self, state="baixando"):
@@ -598,18 +598,18 @@ class DownloadProgress:
             self.output.flush()
 
 
-def chave(n):
+def number_key(n):
     f = float(n)
     return int(f) if f.is_integer() else f
 
-def pasta_cap(n):
-    n = chave(n)
+def chapter_folder_name(n):
+    n = number_key(n)
     if isinstance(n, int): return f"{n:03d}"
-    inteiro, frac = str(n).split(".")
-    return f"{int(inteiro):03d}_{frac}"
+    integer, frac = str(n).split(".")
+    return f"{int(integer):03d}_{frac}"
 
-def raiz_obra(obra):
-    return WORKS_ROOT / str(obra["pasta"])
+def work_root(work):
+    return WORKS_ROOT / str(work["pasta"])
 
 LOCAL_IMPORTERS = []
 
@@ -620,293 +620,293 @@ def register_local_importer(importer):
         LOCAL_IMPORTERS.append(importer)
 
 
-def descobrir_obras_locais():
+def discover_local_works():
     """Pergunta a cada adaptador registrado quais pastas de obras ele reconhece."""
-    encontradas = []
+    found_works = []
     for importer in LOCAL_IMPORTERS:
-        encontradas.extend(importer(WORKS_ROOT))
-    return encontradas
+        found_works.extend(importer(WORKS_ROOT))
+    return found_works
 
 
-def carregar_catalogo():
+def load_catalog():
     ROOT.mkdir(parents=True, exist_ok=True)
-    dados = []
-    if CATALOGO.exists():
+    data = []
+    if CATALOG_PATH.exists():
         try:
-            dados = json.loads(CATALOGO.read_text(encoding="utf-8"))
-            if not isinstance(dados, list):
+            data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+            if not isinstance(data, list):
                 raise ValueError("O catálogo precisa conter uma lista JSON.")
             # Mantém a pasta cadastrada; não move nem renomeia conteúdo.
-            for obra in dados:
-                obra["diretorio"] = str((WORKS_ROOT / obra["pasta"]).resolve())
+            for work in data:
+                work["diretorio"] = str((WORKS_ROOT / work["pasta"]).resolve())
         except (OSError, json.JSONDecodeError, ValueError, KeyError):
             print("AVISO: catálogo inválido. Não será sobrescrito automaticamente.")
             raise
 
     # Importa pastas que já contêm mapas válidos, sem tocar nas imagens ou nos mapas.
-    slugs = {str(o.get("slug", "")).casefold() for o in dados}
-    ids = {str(o.get("id", "")).casefold() for o in dados}
-    pastas = {str(o.get("pasta", "")).casefold() for o in dados}
-    novas = [o for o in descobrir_obras_locais()
+    slugs = {str(o.get("slug", "")).casefold() for o in data}
+    ids = {str(o.get("id", "")).casefold() for o in data}
+    folders = {str(o.get("pasta", "")).casefold() for o in data}
+    new_items = [o for o in discover_local_works()
              if o["slug"].casefold() not in slugs and o["id"].casefold() not in ids
-             and o["pasta"].casefold() not in pastas]
-    if novas:
-        dados.extend(novas)
-        salvar_catalogo(dados)
-        print(f"\nImportação local: {len(novas)} obra(s) reconhecida(s) e cadastrada(s).")
-        for obra in novas:
-            print(f"  - {obra['nome']} ({obra['pasta']})")
+             and o["pasta"].casefold() not in folders]
+    if new_items:
+        data.extend(new_items)
+        save_catalog(data)
+        print(f"\nImportação local: {len(new_items)} obra(s) reconhecida(s) e cadastrada(s).")
+        for work in new_items:
+            print(f"  - {work['nome']} ({work['pasta']})")
 
-    return dados
+    return data
 
-def salvar_catalogo(obras):
+def save_catalog(works):
     ROOT.mkdir(parents=True, exist_ok=True)
-    tmp = CATALOGO.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obras, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(CATALOGO)
+    tmp = CATALOG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(works, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(CATALOG_PATH)
 
-def nome_pasta_seguro(nome, slug):
-    base = re.sub(r"[^\w.-]+", "_", nome, flags=re.UNICODE).strip("._")[:55]
+def safe_folder_name(name_value, slug):
+    base = re.sub(r"[^\w.-]+", "_", name_value, flags=re.UNICODE).strip("._")[:55]
     return (base or slug) + "_" + slug[:24]
 
-def salvar_mapa(info):
-    destino = raiz_obra(info)
-    destino.mkdir(parents=True, exist_ok=True)
-    (destino / "capitulos.json").write_text(json.dumps(info["capitulos"], ensure_ascii=False, indent=2), encoding="utf-8")
-    ids = {str(chave(c["numero"])): c["id"] for c in info["capitulos"]}
-    (destino / "ids.json").write_text(json.dumps(ids, ensure_ascii=False, indent=2), encoding="utf-8")
+def save_map(info):
+    destination = work_root(info)
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "capitulos.json").write_text(json.dumps(info["capitulos"], ensure_ascii=False, indent=2), encoding="utf-8")
+    ids = {str(number_key(c["numero"])): c["id"] for c in info["capitulos"]}
+    (destination / "ids.json").write_text(json.dumps(ids, ensure_ascii=False, indent=2), encoding="utf-8")
 
-def carregar_caps(obra):
-    arq = raiz_obra(obra) / "capitulos.json"
-    if not arq.exists(): raise RuntimeError("Mapa de capítulos não encontrado. Use Atualizar mapa.")
-    caps = json.loads(arq.read_text(encoding="utf-8"))
+def load_chapters(work):
+    file_path = work_root(work) / "capitulos.json"
+    if not file_path.exists(): raise RuntimeError("Mapa de capítulos não encontrado. Use Atualizar mapa.")
+    caps = json.loads(file_path.read_text(encoding="utf-8"))
     if not isinstance(caps, list): raise RuntimeError("Mapa local inválido.")
     return sorted(caps, key=lambda c: float(c["numero"]))
 
-def arquivos_cap(pasta, indice):
-    return [p for p in pasta.glob(f"{indice:04d}.*") if p.is_file() and p.suffix.lower() in EXTS and p.stat().st_size > 0]
+def page_files(folder_path, index_number):
+    return [p for p in folder_path.glob(f"{index_number:04d}.*") if p.is_file() and p.suffix.lower() in EXTS and p.stat().st_size > 0]
 
 
-def carregar_manifesto_indice(pasta):
+def load_manifest_index(folder_path):
     """Lê manifesto tolerando linhas inválidas; mantém o último registro por página."""
-    indice = {}
-    caminho = pasta / "manifesto.jsonl"
-    if not caminho.exists():
-        return indice
+    index_number = {}
+    target_path = folder_path / "manifesto.jsonl"
+    if not target_path.exists():
+        return index_number
     try:
-        with caminho.open("r", encoding="utf-8") as arquivo:
-            for linha in arquivo:
+        with target_path.open("r", encoding="utf-8") as file:
+            for row in file:
                 try:
-                    registro = json.loads(linha)
-                    pagina = registro.get("pagina")
-                    if isinstance(pagina, int) and pagina > 0:
-                        indice[pagina] = registro
+                    log_record = json.loads(row)
+                    page_entry = log_record.get("pagina")
+                    if isinstance(page_entry, int) and page_entry > 0:
+                        index_number[page_entry] = log_record
                 except (json.JSONDecodeError, AttributeError):
                     continue
     except OSError:
-        return indice
-    return indice
+        return index_number
+    return index_number
 
 
-def validar_arquivo_pagina(pasta, indice, manifesto=None):
+def validate_page_file(folder_path, index_number, manifest=None):
     """Valida assinatura real da imagem e, quando disponível, o SHA-256 do manifesto."""
-    candidatos = arquivos_cap(pasta, indice)
-    if len(candidatos) != 1:
-        return False, None, "ausente" if not candidatos else "arquivos duplicados para a página"
-    arquivo = candidatos[0]
+    candidate_list = page_files(folder_path, index_number)
+    if len(candidate_list) != 1:
+        return False, None, "ausente" if not candidate_list else "arquivos duplicados para a página"
+    file = candidate_list[0]
     try:
-        conteudo = arquivo.read_bytes()
+        raw_content = file.read_bytes()
     except OSError as exc:
-        return False, arquivo, f"erro de leitura: {exc}"
-    extensao = detectar_ext(conteudo)
-    if not extensao or extensao != arquivo.suffix.lower():
-        return False, arquivo, "assinatura da imagem inválida ou extensão incompatível"
-    if len(conteudo) < 500:
-        return False, arquivo, "arquivo menor que o mínimo operacional de 500 bytes"
-    registro = (manifesto or {}).get(indice)
-    if registro:
-        nome_registrado = registro.get("arquivo")
-        hash_registrado = registro.get("sha256")
-        if nome_registrado and Path(str(nome_registrado)).name != arquivo.name:
-            return False, arquivo, "arquivo não corresponde ao manifesto"
-        if hash_registrado and hashlib.sha256(conteudo).hexdigest().lower() != str(hash_registrado).lower():
-            return False, arquivo, "SHA-256 divergente do manifesto"
-    return True, arquivo, "válido"
+        return False, file, f"erro de leitura: {exc}"
+    extension = detect_ext(raw_content)
+    if not extension or extension != file.suffix.lower():
+        return False, file, "assinatura da imagem inválida ou extensão incompatível"
+    if len(raw_content) < 500:
+        return False, file, "arquivo menor que o mínimo operacional de 500 bytes"
+    log_record = (manifest or {}).get(index_number)
+    if log_record:
+        recorded_name = log_record.get("arquivo")
+        recorded_hash = log_record.get("sha256")
+        if recorded_name and Path(str(recorded_name)).name != file.name:
+            return False, file, "arquivo não corresponde ao manifesto"
+        if recorded_hash and hashlib.sha256(raw_content).hexdigest().lower() != str(recorded_hash).lower():
+            return False, file, "SHA-256 divergente do manifesto"
+    return True, file, "válido"
 
 
-def capitulo_completo_local(pasta, total_paginas):
-    if not isinstance(total_paginas, int) or total_paginas < 1:
+def is_chapter_complete(folder_path, total_pages):
+    if not isinstance(total_pages, int) or total_pages < 1:
         return False
-    manifesto = carregar_manifesto_indice(pasta)
-    if any(pasta.glob("*.part")):
+    manifest = load_manifest_index(folder_path)
+    if any(folder_path.glob("*.part")):
         return False
-    return all(validar_arquivo_pagina(pasta, i, manifesto)[0] for i in range(1, total_paginas + 1))
+    return all(validate_page_file(folder_path, i, manifest)[0] for i in range(1, total_pages + 1))
 
 
-def _mover_para_quarentena(arquivo, pasta):
+def _move_to_quarantine(file, folder_path):
     """Preserva arquivos suspeitos sem apagá-los nem sobrescrever versões anteriores."""
-    destino_dir = pasta / "quarentena"
-    destino_dir.mkdir(parents=True, exist_ok=True)
-    base = f"{arquivo.name}.{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.suspeito"
-    destino = destino_dir / base
-    contador = 1
-    while destino.exists():
-        destino = destino_dir / f"{base}.{contador}"
-        contador += 1
-    arquivo.replace(destino)
-    return destino
+    destination_dir = folder_path / "quarentena"
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    base = f"{file.name}.{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.suspeito"
+    destination = destination_dir / base
+    count = 1
+    while destination.exists():
+        destination = destination_dir / f"{base}.{count}"
+        count += 1
+    file.replace(destination)
+    return destination
 
 
-def reconciliar_capitulo(pasta, total_paginas, aplicar=False):
+def reconcile_chapter(folder_path, total_pages, apply=False):
     """Audita um capítulo e, opcionalmente, corrige apenas marcadores/arquivos locais.
 
     Nunca apaga conteúdo: arquivos inválidos, duplicados e .part são movidos para
     quarentena. O manifesto original é preservado integralmente.
     """
-    pasta = Path(pasta)
-    manifesto = carregar_manifesto_indice(pasta)
-    validos = []
-    problemas = []
-    para_quarentena = []
-    for numero in range(1, total_paginas + 1):
-        ok, arquivo, motivo = validar_arquivo_pagina(pasta, numero, manifesto)
+    folder_path = Path(folder_path)
+    manifest = load_manifest_index(folder_path)
+    valid_items = []
+    problem_list = []
+    to_quarantine = []
+    for chapter_num in range(1, total_pages + 1):
+        ok, file, reason_text = validate_page_file(folder_path, chapter_num, manifest)
         if ok:
-            validos.append(numero)
+            valid_items.append(chapter_num)
         else:
-            problemas.append((numero, motivo))
-            if arquivo is not None:
-                para_quarentena.append(arquivo)
+            problem_list.append((chapter_num, reason_text))
+            if file is not None:
+                to_quarantine.append(file)
             # Duplicatas: todos os arquivos dessa página precisam sair do caminho ativo.
-            if motivo == "arquivos duplicados para a página":
-                para_quarentena.extend(arquivos_cap(pasta, numero))
-    temporarios = [x for x in pasta.glob("*.part") if x.is_file()]
-    if temporarios:
-        problemas.extend((0, f"temporário interrompido: {x.name}") for x in temporarios)
-        para_quarentena.extend(temporarios)
-    completo = len(validos) == total_paginas and not temporarios
-    marcador = pasta / ".ok"
-    marcador_antes = marcador.exists()
-    acoes = []
-    if aplicar:
-        for arquivo in dict.fromkeys(para_quarentena):
-            if arquivo.exists():
-                destino = _mover_para_quarentena(arquivo, pasta)
-                acoes.append(f"movido para quarentena: {destino.name}")
+            if reason_text == "arquivos duplicados para a página":
+                to_quarantine.extend(page_files(folder_path, chapter_num))
+    temp_files = [x for x in folder_path.glob("*.part") if x.is_file()]
+    if temp_files:
+        problem_list.extend((0, f"temporário interrompido: {x.name}") for x in temp_files)
+        to_quarantine.extend(temp_files)
+    is_complete = len(valid_items) == total_pages and not temp_files
+    marker_value = folder_path / ".ok"
+    previous_marker = marker_value.exists()
+    actions = []
+    if apply:
+        for file in dict.fromkeys(to_quarantine):
+            if file.exists():
+                destination = _move_to_quarantine(file, folder_path)
+                actions.append(f"movido para quarentena: {destination.name}")
         # Recalcula após a quarentena, sem confiar no estado anterior.
-        completo = capitulo_completo_local(pasta, total_paginas)
-        if completo and not marcador.exists():
-            marcador.touch()
-            acoes.append("marcador .ok criado")
-        elif not completo and marcador.exists():
-            marcador.unlink()
-            acoes.append("marcador .ok removido por inconsistência")
+        is_complete = is_chapter_complete(folder_path, total_pages)
+        if is_complete and not marker_value.exists():
+            marker_value.touch()
+            actions.append("marcador .ok criado")
+        elif not is_complete and marker_value.exists():
+            marker_value.unlink()
+            actions.append("marcador .ok removido por inconsistência")
     return {
-        "total": total_paginas, "validos": len(validos), "faltantes_ou_invalidos": problemas,
-        "completo": completo, "marcador_ok": marcador_antes,
-        "marcador_consistente": marcador_antes == completo, "acoes": acoes,
+        "total": total_pages, "validos": len(valid_items), "faltantes_ou_invalidos": problem_list,
+        "completo": is_complete, "marcador_ok": previous_marker,
+        "marcador_consistente": previous_marker == is_complete, "acoes": actions,
     }
 
 
-def reconciliar_obra(obra, aplicar=False):
+def reconcile_work(work, apply=False):
     """Audita todos os capítulos com contagem conhecida; padrão é somente leitura."""
-    raiz = raiz_obra(obra)
-    resultados = []
-    for capitulo in carregar_caps(obra):
-        numero = chave(capitulo["numero"])
-        pasta = raiz / pasta_cap(numero)
-        cache = raiz / "api_cache" / f"{capitulo['id']}.json"
-        esperado = capitulo.get("pageCount")
-        if not esperado and cache.exists():
+    root_dir = work_root(work)
+    outcomes = []
+    for chapter_entry in load_chapters(work):
+        chapter_num = number_key(chapter_entry["numero"])
+        folder_path = root_dir / chapter_folder_name(chapter_num)
+        cache = root_dir / "api_cache" / f"{chapter_entry['id']}.json"
+        expected = chapter_entry.get("pageCount")
+        if not expected and cache.exists():
             try:
-                esperado = len(json.loads(cache.read_text(encoding="utf-8-sig")).get("pages", []))
+                expected = len(json.loads(cache.read_text(encoding="utf-8-sig")).get("pages", []))
             except (OSError, json.JSONDecodeError, AttributeError, TypeError):
-                esperado = None
-        if not esperado:
-            resultados.append((numero, None, "sem contagem de páginas"))
+                expected = None
+        if not expected:
+            outcomes.append((chapter_num, None, "sem contagem de páginas"))
             continue
-        resultado = reconciliar_capitulo(pasta, int(esperado), aplicar=aplicar)
-        resultados.append((numero, resultado, None))
-    return resultados
+        outcome = reconcile_chapter(folder_path, int(expected), apply=apply)
+        outcomes.append((chapter_num, outcome, None))
+    return outcomes
 
-def verificar_obra(obra, detalhado=True):
-    caps = carregar_caps(obra)
-    raiz = raiz_obra(obra)
-    completos = incompletos = sem_dados = paginas_ok = paginas_faltando = 0
-    relatorio = []
+def verify_work(work, detailed=True):
+    caps = load_chapters(work)
+    root_dir = work_root(work)
+    complete_list = incomplete = without_data = ok_pages = missing_pages = 0
+    report_text = []
     for c in caps:
-        n = chave(c["numero"]); pasta = raiz / pasta_cap(n)
-        api_cache = raiz / "api_cache" / f"{c['id']}.json"
-        esperado = c.get("pageCount")
-        if not esperado and api_cache.exists():
-            try: esperado = len(json.loads(api_cache.read_text(encoding="utf-8-sig")).get("pages", []))
-            except Exception: esperado = None
-        if not esperado:
-            sem_dados += 1
-            relatorio.append((n, "SEM CONTAGEM", 0, None))
+        n = number_key(c["numero"]); folder_path = root_dir / chapter_folder_name(n)
+        api_cache = root_dir / "api_cache" / f"{c['id']}.json"
+        expected = c.get("pageCount")
+        if not expected and api_cache.exists():
+            try: expected = len(json.loads(api_cache.read_text(encoding="utf-8-sig")).get("pages", []))
+            except Exception: expected = None
+        if not expected:
+            without_data += 1
+            report_text.append((n, "SEM CONTAGEM", 0, None))
             continue
-        manifesto = carregar_manifesto_indice(pasta)
-        faltam = [i for i in range(1, int(esperado)+1) if not validar_arquivo_pagina(pasta, i, manifesto)[0]]
-        feitos = int(esperado) - len(faltam); paginas_ok += feitos; paginas_faltando += len(faltam)
-        if not faltam:
-            completos += 1; status = "COMPLETO"
+        manifest = load_manifest_index(folder_path)
+        missing_count = [i for i in range(1, int(expected)+1) if not validate_page_file(folder_path, i, manifest)[0]]
+        done_count = int(expected) - len(missing_count); ok_pages += done_count; missing_pages += len(missing_count)
+        if not missing_count:
+            complete_list += 1; status = "COMPLETO"
         else:
-            incompletos += 1; status = "INCOMPLETO"
-        relatorio.append((n, status, feitos, int(esperado), faltam))
-    print(f"Obra: {obra['nome']}")
-    print(f"Capítulos no mapa: {len(caps)} | Completos: {completos} | Incompletos: {incompletos} | Sem contagem: {sem_dados}")
-    print(f"Páginas: {paginas_ok} baixadas | {paginas_faltando} faltantes")
-    if detalhado:
+            incomplete += 1; status = "INCOMPLETO"
+        report_text.append((n, status, done_count, int(expected), missing_count))
+    print(f"Obra: {work['nome']}")
+    print(f"Capítulos no mapa: {len(caps)} | Completos: {complete_list} | Incompletos: {incomplete} | Sem contagem: {without_data}")
+    print(f"Páginas: {ok_pages} baixadas | {missing_pages} faltantes")
+    if detailed:
         print("\nDetalhamento:")
-        for item in relatorio:
-            n, status, feitos, total, *resto = item
+        for item in report_text:
+            n, status, done_count, total, *rest = item
             if status != "COMPLETO":
                 if total is None: print(f"  Cap. {n}: sem contagem local de páginas")
-                else: print(f"  Cap. {n}: {feitos}/{total} páginas; faltam {', '.join(map(str, resto[0][:15]))}{'...' if len(resto[0])>15 else ''}")
-    return completos, incompletos, sem_dados
+                else: print(f"  Cap. {n}: {done_count}/{total} páginas; faltam {', '.join(map(str, rest[0][:15]))}{'...' if len(rest[0])>15 else ''}")
+    return complete_list, incomplete, without_data
 
-def detectar_ext(dados):
-    if dados[:3] == b"\xff\xd8\xff": return ".jpg"
-    if dados[:8] == b"\x89PNG\r\n\x1a\n": return ".png"
-    if dados[:4] == b"RIFF" and dados[8:12] == b"WEBP": return ".webp"
-    if dados[4:8] == b"ftyp" and dados[8:12] in (b"avif", b"avis"): return ".avif"
-    if dados[:6] in (b"GIF87a", b"GIF89a"): return ".gif"
+def detect_ext(data):
+    if data[:3] == b"\xff\xd8\xff": return ".jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n": return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP": return ".webp"
+    if data[4:8] == b"ftyp" and data[8:12] in (b"avif", b"avis"): return ".avif"
+    if data[:6] in (b"GIF87a", b"GIF89a"): return ".gif"
     return None
 
-def registrar(pasta, reg):
-    with (pasta / "manifesto.jsonl").open("a", encoding="utf-8") as f:
+def append_record(folder_path, reg):
+    with (folder_path / "manifesto.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(reg, ensure_ascii=False) + "\n")
 
-def filtrar_capitulos_intervalo(capitulos, intervalo=None):
+def filter_chapter_range(chapter_list, interval=None):
     """Filtra capítulos por intervalo inclusivo; None representa a obra inteira."""
-    ordenados = sorted(capitulos, key=lambda c: float(c["numero"]))
-    if intervalo is None:
-        return ordenados
-    inicio, fim = map(float, intervalo)
-    if inicio > fim:
+    sorted_items = sorted(chapter_list, key=lambda c: float(c["numero"]))
+    if interval is None:
+        return sorted_items
+    start_value, end = map(float, interval)
+    if start_value > end:
         raise ValueError("Capítulo inicial deve ser menor ou igual ao final.")
-    return [c for c in ordenados if inicio <= float(c["numero"]) <= fim]
+    return [c for c in sorted_items if start_value <= float(c["numero"]) <= end]
 
 
-def baixar_obra(obra, intervalo=None, engine="playwright", fallback_playwright=True, pages_provider=None):
+def download_work(work, interval=None, engine="playwright", fallback_playwright=True, pages_provider=None):
     """Baixa os capítulos de uma obra em imagens.
 
     `pages_provider(capitulo, raiz_da_obra, page)` devolve as URLs das páginas do capítulo; quem sabe
     consultar o site é o adaptador. `page` é a aba do navegador quando o mecanismo é o Playwright.
     """
     if pages_provider is None:
-        raise ValueError("baixar_obra precisa de pages_provider (função do adaptador que lista as páginas do capítulo).")
+        raise ValueError("download_work precisa de pages_provider (função do adaptador que lista as páginas do capítulo).")
     CANCEL_DOWNLOAD.clear()
     if (engine == "playwright" or fallback_playwright) and sync_playwright is None:
         print("Playwright não instalado. Execute: python -m pip install playwright")
         if engine == "playwright": return {"status": "failed", "reason": "playwright_unavailable"}
         fallback_playwright = False
-    caps = filtrar_capitulos_intervalo(carregar_caps(obra), intervalo); raiz = raiz_obra(obra)
+    caps = filter_chapter_range(load_chapters(work), interval); root_dir = work_root(work)
     if not caps:
             print("Nenhum capítulo encontrado no intervalo informado.")
             return {"status": "failed", "reason": "empty_interval", "chapters": 0}
-    print(f"\nPreparando Edge para: {obra['nome']}")
+    print(f"\nPreparando Edge para: {work['nome']}")
     log_event("info", "download_session_started", "Sessão de download iniciada",
-              work_id=str(obra.get("id", obra.get("slug", "obra"))), work_name=obra.get("nome"), operation="download")
+              work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"), operation="download")
     manager = pw = browser = page = None
     def ensure_browser():
         nonlocal manager, pw, browser, page
@@ -918,136 +918,136 @@ def baixar_obra(obra, intervalo=None, engine="playwright", fallback_playwright=T
         return page
     try:
         if engine == "playwright": ensure_browser()
-        total = len(caps); processados = 0; erros = 0; motivo_parada = "completed"
-        painel = DownloadProgress()
+        total = len(caps); processed = 0; error_list = 0; stop_reason = "completed"
+        panel = DownloadProgress()
         for pos, c in enumerate(caps, 1):
             if CANCEL_DOWNLOAD.is_set():
-                motivo_parada = "cancelled"
+                stop_reason = "cancelled"
                 break
-            n = chave(c["numero"]); pasta = raiz / pasta_cap(n); pasta.mkdir(parents=True, exist_ok=True)
-            esperado_local = c.get("pageCount")
-            cache_local = raiz / "api_cache" / f"{c['id']}.json"
-            if not esperado_local and cache_local.exists():
-                try: esperado_local = len(json.loads(cache_local.read_text(encoding="utf-8-sig")).get("pages", []))
-                except Exception: esperado_local = None
-            if (pasta / ".ok").exists() and esperado_local and capitulo_completo_local(pasta, int(esperado_local)):
+            n = number_key(c["numero"]); folder_path = root_dir / chapter_folder_name(n); folder_path.mkdir(parents=True, exist_ok=True)
+            expected_local = c.get("pageCount")
+            local_cache = root_dir / "api_cache" / f"{c['id']}.json"
+            if not expected_local and local_cache.exists():
+                try: expected_local = len(json.loads(local_cache.read_text(encoding="utf-8-sig")).get("pages", []))
+                except Exception: expected_local = None
+            if (folder_path / ".ok").exists() and expected_local and is_chapter_complete(folder_path, int(expected_local)):
                 continue
-            if (pasta / ".ok").exists():
-                (pasta / ".ok").unlink(missing_ok=True)
+            if (folder_path / ".ok").exists():
+                (folder_path / ".ok").unlink(missing_ok=True)
             try:
-                budget = DAILY_BUDGET.reserve(obra.get("id", obra.get("slug", "obra")), c["id"])
+                budget = DAILY_BUDGET.reserve(work.get("id", work.get("slug", "obra")), c["id"])
             except DailyLimitReached as e:
                 print(f"\nLIMITE DIÁRIO: {e}")
-                motivo_parada = "paused_limit"
+                stop_reason = "paused_limit"
                 break
             except RollingWindowLimitReached as e:
                 print(f"\nLIMITE DA JANELA MÓVEL: {e}")
-                motivo_parada = "paused_limit"
+                stop_reason = "paused_limit"
                 break
             log_event("info", "chapter_started", "Processamento do capítulo iniciado",
-                      work_id=str(obra.get("id", obra.get("slug", "obra"))), work_name=obra.get("nome"),
+                      work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"),
                       chapter_id=str(c["id"]), chapter_number=str(n), daily_used=budget["used"],
                       daily_limit=budget["limit"], window_used=budget["window_used"], window_limit=budget["window_limit"])
             print(f"\n[{pos}/{total}] Capítulo {n} — consultando páginas... "
                   f"(dia: {budget['used']}/{budget['limit']} | 6h: {budget['window_used']}/{budget['window_limit']})")
             try:
                 try:
-                    urls = pages_provider(c, raiz, page if engine == "playwright" else None)
+                    urls = pages_provider(c, root_dir, page if engine == "playwright" else None)
                 except Exception as api_exc:
                     msg=str(api_exc).casefold()
                     denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
                     if engine != "native" or not fallback_playwright or denied: raise
-                    urls = pages_provider(c, raiz, ensure_browser())
-                painel.start_chapter(pos, total, n, len(urls), budget)
+                    urls = pages_provider(c, root_dir, ensure_browser())
+                panel.start_chapter(pos, total, n, len(urls), budget)
                 print()
-                baixadas = 0
-                manifesto_local = carregar_manifesto_indice(pasta)
+                downloaded_count = 0
+                local_manifest = load_manifest_index(folder_path)
                 for i, url in enumerate(urls, 1):
                     if CANCEL_DOWNLOAD.is_set():
-                        motivo_parada = "cancelled"
+                        stop_reason = "cancelled"
                         break
-                    valido, arquivo_existente, motivo = validar_arquivo_pagina(pasta, i, manifesto_local)
-                    for temporario in pasta.glob(f"{i:04d}.part"):
-                        if temporario.is_file():
-                            _mover_para_quarentena(temporario, pasta)
-                    if valido:
-                        painel.page_completed(downloaded=False)
+                    is_valid, existing_file, reason_text = validate_page_file(folder_path, i, local_manifest)
+                    for temp_file in folder_path.glob(f"{i:04d}.part"):
+                        if temp_file.is_file():
+                            _move_to_quarantine(temp_file, folder_path)
+                    if is_valid:
+                        panel.page_completed(downloaded=False)
                         continue
-                    if arquivo_existente is not None:
-                        _mover_para_quarentena(arquivo_existente, pasta)
+                    if existing_file is not None:
+                        _move_to_quarantine(existing_file, folder_path)
                     print()
-                    iniciar_status_pagina(i, len(urls))
+                    start_page_status(i, len(urls))
                     try:
                         if page is not None:
-                            resposta = REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo", lambda: page.goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-                            if resposta is None or resposta.status != 200:
-                                status = resposta.status if resposta else "sem resposta"
+                            response = REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo", lambda: page.goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                            if response is None or response.status != 200:
+                                status = response.status if response else "sem resposta"
                                 raise RuntimeError(f"HTTP {status}: imagem não disponível.")
-                            ct = (resposta.headers.get("content-type") or "").lower(); corpo = resposta.body()
+                            ct = (response.headers.get("content-type") or "").lower(); body = response.body()
                         else:
-                            resposta = REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo_http", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-                            if resposta.status_code in (403,429,503):
-                                REQUEST_CONTROLLER.activate_block("imagem_capitulo_http", resposta.status_code, "A fonte recusou o acesso à imagem.")
-                                raise RuntimeError(f"HTTP {resposta.status_code}: acesso recusado.")
-                            resposta.raise_for_status(); ct=(resposta.headers.get("content-type") or "").lower(); corpo=resposta.content
+                            response = REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo_http", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                            if response.status_code in (403,429,503):
+                                REQUEST_CONTROLLER.activate_block("imagem_capitulo_http", response.status_code, "A fonte recusou o acesso à imagem.")
+                                raise RuntimeError(f"HTTP {response.status_code}: acesso recusado.")
+                            response.raise_for_status(); ct=(response.headers.get("content-type") or "").lower(); body=response.content
                         if not ct.startswith("image/"): raise RuntimeError(f"Resposta não é imagem ({ct}).")
-                        ext = detectar_ext(corpo)
-                        if not ext or len(corpo) < 500: raise RuntimeError("Conteúdo recebido não passou na validação de imagem.")
+                        ext = detect_ext(body)
+                        if not ext or len(body) < 500: raise RuntimeError("Conteúdo recebido não passou na validação de imagem.")
                     except Exception as image_exc:
                         msg=str(image_exc).casefold()
                         denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
                         if engine != "native" or not fallback_playwright or denied: raise
-                        resposta=REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-                        if resposta is None or resposta.status != 200: raise RuntimeError(f"HTTP {resposta.status if resposta else 'sem resposta'} no fallback de imagem.")
-                        ct=(resposta.headers.get("content-type") or "").lower(); corpo=resposta.body()
+                        response=REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                        if response is None or response.status != 200: raise RuntimeError(f"HTTP {response.status if response else 'sem resposta'} no fallback de imagem.")
+                        ct=(response.headers.get("content-type") or "").lower(); body=response.body()
                         if not ct.startswith("image/"): raise RuntimeError(f"Fallback não retornou imagem ({ct}).")
-                        ext = detectar_ext(corpo)
-                        if not ext or len(corpo) < 500: raise RuntimeError("Imagem do fallback não passou na validação.")
-                    tmp = pasta / f"{i:04d}.part"; destino = pasta / f"{i:04d}{ext}"
-                    tmp.write_bytes(corpo); tmp.replace(destino)
-                    registrar(pasta, {"pagina":i,"url_origem":url,"arquivo":destino.name,"bytes":len(corpo),"sha256":hashlib.sha256(corpo).hexdigest(),"coletado_em_utc":datetime.now(timezone.utc).isoformat(),"metodo_coleta":"Playwright/Microsoft Edge" if page is not None else "requests"})
-                    finalizar_status_pagina()
-                    baixadas += 1
-                    painel.page_completed(downloaded=True)
-                    pausa(CONFIG["download"]["page_interval_seconds"])
-                if motivo_parada == "cancelled":
-                    painel.interrupted("cancelado pelo operador")
+                        ext = detect_ext(body)
+                        if not ext or len(body) < 500: raise RuntimeError("Imagem do fallback não passou na validação.")
+                    tmp = folder_path / f"{i:04d}.part"; destination = folder_path / f"{i:04d}{ext}"
+                    tmp.write_bytes(body); tmp.replace(destination)
+                    append_record(folder_path, {"pagina":i,"url_origem":url,"arquivo":destination.name,"bytes":len(body),"sha256":hashlib.sha256(body).hexdigest(),"coletado_em_utc":datetime.now(timezone.utc).isoformat(),"metodo_coleta":"Playwright/Microsoft Edge" if page is not None else "requests"})
+                    finish_page_status()
+                    downloaded_count += 1
+                    panel.page_completed(downloaded=True)
+                    pause(CONFIG["download"]["page_interval_seconds"])
+                if stop_reason == "cancelled":
+                    panel.interrupted("cancelado pelo operador")
                     break
-                manifesto_atualizado = carregar_manifesto_indice(pasta)
-                faltam = [i for i in range(1, len(urls)+1)
-                          if not validar_arquivo_pagina(pasta, i, manifesto_atualizado)[0]]
-                if not faltam:
-                    (pasta / ".ok").touch(); painel.chapter_finished("concluído")
+                updated_manifest = load_manifest_index(folder_path)
+                missing_count = [i for i in range(1, len(urls)+1)
+                          if not validate_page_file(folder_path, i, updated_manifest)[0]]
+                if not missing_count:
+                    (folder_path / ".ok").touch(); panel.chapter_finished("concluído")
                     print(f"  CONCLUÍDO: {len(urls)} páginas.")
-                    log_event("info", "chapter_completed", "Capítulo concluído", work_id=str(obra.get("id", obra.get("slug", "obra"))),
-                              work_name=obra.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
-                              pages_total=len(urls), pages_downloaded=baixadas)
+                    log_event("info", "chapter_completed", "Capítulo concluído", work_id=str(work.get("id", work.get("slug", "obra"))),
+                              work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
+                              pages_total=len(urls), pages_downloaded=downloaded_count)
                 else:
-                    painel.chapter_finished(f"incompleto: {len(faltam)} faltantes")
-                    print(f"  INCOMPLETO: faltam {len(faltam)} páginas.")
-                    log_event("warning", "chapter_incomplete", "Capítulo ficou incompleto", work_id=str(obra.get("id", obra.get("slug", "obra"))),
-                              work_name=obra.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
-                              pages_total=len(urls), pages_downloaded=baixadas)
-                processados += 1; pausa(CONFIG["download"]["chapter_interval_seconds"])
+                    panel.chapter_finished(f"incompleto: {len(missing_count)} faltantes")
+                    print(f"  INCOMPLETO: faltam {len(missing_count)} páginas.")
+                    log_event("warning", "chapter_incomplete", "Capítulo ficou incompleto", work_id=str(work.get("id", work.get("slug", "obra"))),
+                              work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
+                              pages_total=len(urls), pages_downloaded=downloaded_count)
+                processed += 1; pause(CONFIG["download"]["chapter_interval_seconds"])
             except Exception as e:
-                painel.interrupted("falha")
-                erros += 1; print(f"  ERRO: {e}")
+                panel.interrupted("falha")
+                error_list += 1; print(f"  ERRO: {e}")
                 log_event("error", "chapter_failed", "Falha no processamento do capítulo",
-                          work_id=str(obra.get("id", obra.get("slug", "obra"))), work_name=obra.get("nome"),
+                          work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"),
                           chapter_id=str(c.get("id", "")), chapter_number=str(n), error_type=type(e).__name__)
-                with (raiz / "falhas.txt").open("a", encoding="utf-8") as f: f.write(f"Capítulo {n}: {e}\n")
+                with (root_dir / "falhas.txt").open("a", encoding="utf-8") as f: f.write(f"Capítulo {n}: {e}\n")
                 if isinstance(e, (SiteBlockedError, PersistentBlockError)) or "HTTP 403" in str(e) or "HTTP 429" in str(e) or "HTTP 503" in str(e) or "Content-Type" in str(e):
                     print("\nAcesso recusado ou bloqueio persistente. Para evitar novas requisições, o download foi encerrado.")
-                    motivo_parada = "blocked"
+                    stop_reason = "blocked"
                     break
-        print(f"\nSessão encerrada. Capítulos tentados: {processados}; falhas: {erros}; "
-              f"páginas baixadas: {painel.session_pages_downloaded}; "
-              f"tempo total: {painel._duration(time.monotonic() - painel.started_at)}.")
+        print(f"\nSessão encerrada. Capítulos tentados: {processed}; falhas: {error_list}; "
+              f"páginas baixadas: {panel.session_pages_downloaded}; "
+              f"tempo total: {panel._duration(time.monotonic() - panel.started_at)}.")
         log_event("info", "download_session_finished", "Sessão de download encerrada",
-                  work_id=str(obra.get("id", obra.get("slug", "obra"))), work_name=obra.get("nome"),
-                  operation="download", attempt=processados, error_type="none" if erros == 0 else "chapter_errors")
-        status_final = motivo_parada if motivo_parada != "completed" else ("failed" if erros else "completed")
-        return {"status": status_final, "chapters": processados, "errors": erros, "pages_downloaded": painel.session_pages_downloaded}
+                  work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"),
+                  operation="download", attempt=processed, error_type="none" if error_list == 0 else "chapter_errors")
+        status_final = stop_reason if stop_reason != "completed" else ("failed" if error_list else "completed")
+        return {"status": status_final, "chapters": processed, "errors": error_list, "pages_downloaded": panel.session_pages_downloaded}
     finally:
         try:
             if browser is not None: browser.close()

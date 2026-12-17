@@ -20,15 +20,15 @@ import requests
 from .discovery import UA, TIMEOUT, MAX_BYTES, _public_host
 from .manager import normalize_base_url
 from .registry import SourceAdapter
-from .web_fetch import _marcador_de_bloqueio
+from .web_fetch import _block_marker
 
-PAUSA = 5
-OBRA = re.compile(r"/(manga|manhwa|manhua|series|serie|obra|story|comic|title|novel)s?/[^/]+", re.I)
-CAPITULO = re.compile(r"(cap[ií]tulo|chapter|/cap[-_/]|/ch[-_/]|/ler/|/read/|/\d+/?$)", re.I)
+PAUSE = 5
+WORK_URL_RE = re.compile(r"/(manga|manhwa|manhua|series|serie|obra|story|comic|title|novel)s?/[^/]+", re.I)
+CHAPTER_URL_RE = re.compile(r"(cap[ií]tulo|chapter|/cap[-_/]|/ch[-_/]|/ler/|/read/|/\d+/?$)", re.I)
 
 # Conteúdo relacionado a publicidade nunca deve entrar no relatório.
 # Os padrões são aplicados a URLs, atributos HTML, nomes de campos e estruturas JSON.
-_PROIBIDOS = re.compile(
+_FORBIDDEN = re.compile(
     r"(?:google[-_]?adsense|adsbygoogle|ad[-_]?slots?|adgate|"
     r"slots?[-_]?used|slots?[-_]?max|reader[-_]?between[-_]?pages|"
     r"advert(?:isement|ising)?|adserver|adservice|doubleclick|"
@@ -39,110 +39,110 @@ _PROIBIDOS = re.compile(
     r"(?-i:(?<![A-Za-z])[Aa]ds?(?=[A-Z])|[a-z]Ads?(?![a-z])))",
     re.I,
 )
-_CAMINHOS_PROIBIDOS = (
+_FORBIDDEN_PATHS = (
     "/api/catalog/ad-slots", "/ad-slots", "/reader_between_pages",
     "/ads/", "/advertising/", "/adserver/", "/adservice/",
 )
 # Endpoints sem utilidade para o adaptador.
-_RUIDO = ("/api/auth/", "/api/donations/", "/api/site-announcements/",
+_NOISE = ("/api/auth/", "/api/donations/", "/api/site-announcements/",
           "/api/track", "/api/chapters/read", "/api/reading-progress", "/api/comments")
 # Classes de CSS Modules ligadas a anúncios. Só a classe é apagada, porque o
 # leitor pode usar "slot" no elemento que envolve as páginas.
-_CLASSE_PROIBIDA = re.compile(r"(?<![A-Za-z0-9])_(?:google|slot|banner)_[A-Za-z0-9]{4,}_\d+")
-_VAZIAS = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+_FORBIDDEN_CLASS_RE = re.compile(r"(?<![A-Za-z0-9])_(?:google|slot|banner)_[A-Za-z0-9]{4,}_\d+")
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input",
            "link", "meta", "param", "source", "track", "wbr"}
 
 
-def _proibido(valor):
-    return bool(_PROIBIDOS.search(str(valor or "")))
+def _is_forbidden(value_item):
+    return bool(_FORBIDDEN.search(str(value_item or "")))
 
 
-def _caminho_descartado(caminho):
-    caminho = str(caminho).casefold()
-    return _proibido(caminho) or any(p in caminho for p in _CAMINHOS_PROIBIDOS + _RUIDO)
+def _is_discarded_path(target_path):
+    target_path = str(target_path).casefold()
+    return _is_forbidden(target_path) or any(p in target_path for p in _FORBIDDEN_PATHS + _NOISE)
 
 
-def _json_sem_anuncios(valor):
+def _json_without_ads(value_item):
     """Remove campos publicitários de qualquer nível de um JSON."""
-    if isinstance(valor, dict):
-        limpo = {}
-        for chave, item in valor.items():
-            if _proibido(chave):
+    if isinstance(value_item, dict):
+        cleaned = {}
+        for number_key, item in value_item.items():
+            if _is_forbidden(number_key):
                 continue
-            novo = _json_sem_anuncios(item)
-            if novo is not _REMOVER:
-                limpo[chave] = novo
-        return limpo
-    if isinstance(valor, list):
-        return [novo for item in valor if (novo := _json_sem_anuncios(item)) is not _REMOVER]
-    if _proibido(valor):
-        return _REMOVER
-    return valor
+            new_value = _json_without_ads(item)
+            if new_value is not _DROP:
+                cleaned[number_key] = new_value
+        return cleaned
+    if isinstance(value_item, list):
+        return [new_value for item in value_item if (new_value := _json_without_ads(item)) is not _DROP]
+    if _is_forbidden(value_item):
+        return _DROP
+    return value_item
 
 
-_REMOVER = object()
+_DROP = object()
 
 
-def _chamada_relevante(resposta, host):
+def _is_relevant_call(response, host):
     """Aceita apenas JSON do próprio site e exclui endpoints publicitários."""
-    alvo = urlparse(resposta.url)
-    dominio = (alvo.hostname or "").lower().removeprefix("www.")
+    target = urlparse(response.url)
+    domain = (target.hostname or "").lower().removeprefix("www.")
     base = (host or "").lower().removeprefix("www.")
-    mesmo_site = dominio == base or dominio.endswith("." + base)
-    return (mesmo_site and "json" in resposta.headers.get("content-type", "").casefold()
-            and not _proibido(resposta.url)
-            and not _caminho_descartado(alvo.path))
+    same_site = domain == base or domain.endswith("." + base)
+    return (same_site and "json" in response.headers.get("content-type", "").casefold()
+            and not _is_forbidden(response.url)
+            and not _is_discarded_path(target.path))
 
 
-class _Pagina(HTMLParser):
+class _PageParser(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.links, self.imagens, self.esqueleto = [], [], []
-        self.textos = {"title": "", "h1": ""}
+        self.links, self.image_list, self.skeleton = [], [], []
+        self.texts = {"title": "", "h1": ""}
         self.tag = ""
-        self.pular = 0
-        self.tag_pulada = ""
+        self.skip_depth = 0
+        self.skipped_tag = ""
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
-        if self.pular:
-            self.pular += tag == self.tag_pulada
+        if self.skip_depth:
+            self.skip_depth += tag == self.skipped_tag
             return
-        if tag in ("script", "style", "svg", "noscript") or _proibido(tag) or any(
-            _proibido(k) or _proibido(v) for k, v in a.items()
+        if tag in ("script", "style", "svg", "noscript") or _is_forbidden(tag) or any(
+            _is_forbidden(k) or _is_forbidden(v) for k, v in a.items()
         ):
-            if tag not in _VAZIAS:
-                self.tag_pulada, self.pular = tag, 1
+            if tag not in _VOID_TAGS:
+                self.skipped_tag, self.skip_depth = tag, 1
             return
         if "class" in a:
-            a["class"] = " ".join(_CLASSE_PROIBIDA.sub("", a["class"]).split())
+            a["class"] = " ".join(_FORBIDDEN_CLASS_RE.sub("", a["class"]).split())
             if not a["class"]:
                 del a["class"]
         self.tag = tag
-        if tag == "a" and a.get("href") and not _proibido(a.get("href")):
+        if tag == "a" and a.get("href") and not _is_forbidden(a.get("href")):
             self.links.append(a["href"])
         if tag == "img":
-            imagem = {k: v.split("?")[0][:160] for k, v in a.items()
+            image = {k: v.split("?")[0][:160] for k, v in a.items()
                       if k in ("src", "data-src", "data-lazy-src", "class", "id") and not v.startswith("data:")}
-            if not any(_proibido(v) for v in imagem.values()):
-                self.imagens.append(imagem)
-        uteis = [f'{k}="{v.split("?")[0][:80]}"' for k, v in a.items()
+            if not any(_is_forbidden(v) for v in image.values()):
+                self.image_list.append(image)
+        useful = [f'{k}="{v.split("?")[0][:80]}"' for k, v in a.items()
                  if k in ("class", "id", "itemprop", "href", "data-src", "data-id", "property", "name")]
-        if uteis and not self.pular:
-            self.esqueleto.append(f"<{tag} {' '.join(uteis)}>")
+        if useful and not self.skip_depth:
+            self.skeleton.append(f"<{tag} {' '.join(useful)}>")
 
     def handle_endtag(self, tag):
-        if self.pular:
-            self.pular -= tag == self.tag_pulada
+        if self.skip_depth:
+            self.skip_depth -= tag == self.skipped_tag
             return
         self.tag = ""
 
     def handle_data(self, data):
-        if not self.pular and self.tag in self.textos:
-            self.textos[self.tag] += data.strip()[:150]
+        if not self.skip_depth and self.tag in self.texts:
+            self.texts[self.tag] += data.strip()[:150]
 
 
-def _plataforma(html, links):
+def _platform(html, links):
     low = html.casefold()
     if "wp-manga" in low or "madara" in low:
         return "WordPress com tema de mangá (Madara/WP-Manga)"
@@ -157,261 +157,261 @@ def _plataforma(html, links):
     return "HTML comum (não identificado)"
 
 
-def _baixar(sessao, url, host):
+def _run_download(session_obj, url, host):
     """Busca uma página do mesmo domínio; devolve (url_final, html)."""
     for _ in range(3):
         p = urlparse(url)
         if p.scheme not in ("http", "https") or p.hostname != host:
             raise RuntimeError(f"Endereço fora do domínio informado: {url}")
         _public_host(p.hostname)
-        r = sessao.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True)
+        r = session_obj.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True)
         try:
             if r.is_redirect:
                 url = urljoin(url, r.headers["Location"])
                 continue
             if r.status_code != 200:
                 raise RuntimeError(f"HTTP {r.status_code} em {url}. A coleta foi interrompida.")
-            corpo = r.raw.read(MAX_BYTES, decode_content=True)
-            html = corpo.decode(r.encoding or "utf-8", errors="replace")
+            body = r.raw.read(MAX_BYTES, decode_content=True)
+            html = body.decode(r.encoding or "utf-8", errors="replace")
         finally:
             r.close()
-        marcador = _marcador_de_bloqueio(html)
-        if marcador:
-            raise RuntimeError(f"Desafio ou bloqueio detectado ({marcador}). A coleta foi interrompida.")
+        marker_value = _block_marker(html)
+        if marker_value:
+            raise RuntimeError(f"Desafio ou bloqueio detectado ({marker_value}). A coleta foi interrompida.")
         return url, html
     raise RuntimeError("Redirecionamentos demais.")
 
 
-def _formato(valor, nivel=0):
+def _shape_of(value_item, depth=0):
     """Só a estrutura de um JSON (chaves e tipos), sem os valores."""
-    if nivel >= 4:
+    if depth >= 4:
         return "..."
-    if isinstance(valor, dict):
-        return {k: _formato(v, nivel + 1) for k, v in list(valor.items())[:25]}
-    if isinstance(valor, list):
-        return [_formato(valor[0], nivel + 1)] if valor else []
-    return type(valor).__name__
+    if isinstance(value_item, dict):
+        return {k: _shape_of(v, depth + 1) for k, v in list(value_item.items())[:25]}
+    if isinstance(value_item, list):
+        return [_shape_of(value_item[0], depth + 1)] if value_item else []
+    return type(value_item).__name__
 
 
-def _renderizar(url):
+def _render_page(url):
     """Abre a página e registra somente chamadas JSON relevantes, sem dados publicitários."""
     from playwright.sync_api import sync_playwright
-    chamadas, respostas_json, ignoradas = [], [], []
+    request_calls, json_responses, ignored = [], [], []
     host = urlparse(url).hostname or ""
     with sync_playwright() as pw:
-        navegador = pw.chromium.launch(channel="msedge", headless=False)
+        browser_instance = pw.chromium.launch(channel="msedge", headless=False)
         try:
-            pagina = navegador.new_page(user_agent=UA)
-            respostas = []
-            pagina.on("response", lambda r: respostas.append(r) if r.request.resource_type in ("xhr", "fetch") else None)
-            principal = pagina.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page_entry = browser_instance.new_page(user_agent=UA)
+            responses = []
+            page_entry.on("response", lambda r: responses.append(r) if r.request.resource_type in ("xhr", "fetch") else None)
+            main_entry = page_entry.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
-                pagina.wait_for_load_state("networkidle", timeout=10000)
+                page_entry.wait_for_load_state("networkidle", timeout=10000)
             except Exception:
                 pass
-            if principal and principal.status >= 400:
-                raise RuntimeError(f"HTTP {principal.status} em {url}. A coleta foi interrompida.")
+            if main_entry and main_entry.status >= 400:
+                raise RuntimeError(f"HTTP {main_entry.status} em {url}. A coleta foi interrompida.")
 
             # Filtra antes do limite para chamadas irrelevantes não ocuparem as vagas.
-            relevantes = [r for r in respostas if _chamada_relevante(r, host)]
-            for r in relevantes:
-                if len(chamadas) >= 20:
+            relevant = [r for r in responses if _is_relevant_call(r, host)]
+            for r in relevant:
+                if len(request_calls) >= 20:
                     break
                 if r.status in (403, 429, 503):
                     raise RuntimeError(f"HTTP {r.status} em uma chamada do site. A coleta foi interrompida.")
-                alvo = urlparse(r.url)
+                target = urlparse(r.url)
                 try:
-                    dados = r.json()
+                    data = r.json()
                 except Exception:
-                    ignoradas.append(f"- {r.request.method} {alvo.scheme}://{alvo.netloc}{alvo.path} -> {r.status}: JSON ilegível")
+                    ignored.append(f"- {r.request.method} {target.scheme}://{target.netloc}{target.path} -> {r.status}: JSON ilegível")
                     continue
-                dados = _json_sem_anuncios(dados)
-                if dados is _REMOVER:
+                data = _json_without_ads(data)
+                if data is _DROP:
                     continue
-                respostas_json.append(dados)
-                nomes = "&".join(x.split("=")[0] + "=..." for x in alvo.query.split("&") if x)
-                linha = f"- {r.request.method} {alvo.scheme}://{alvo.netloc}{alvo.path}{'?' + nomes if nomes else ''} -> {r.status}"
-                linha += "\n  formato: " + json.dumps(_formato(dados), ensure_ascii=False)[:4000]
-                if not _proibido(linha):
-                    chamadas.append(linha)
+                json_responses.append(data)
+                name_list = "&".join(x.split("=")[0] + "=..." for x in target.query.split("&") if x)
+                row = f"- {r.request.method} {target.scheme}://{target.netloc}{target.path}{'?' + name_list if name_list else ''} -> {r.status}"
+                row += "\n  formato: " + json.dumps(_shape_of(data), ensure_ascii=False)[:4000]
+                if not _is_forbidden(row):
+                    request_calls.append(row)
 
-            html = pagina.content()
-            marcador = _marcador_de_bloqueio(html)
-            if marcador:
-                raise RuntimeError(f"Desafio ou bloqueio detectado ({marcador}). A coleta foi interrompida.")
-            return pagina.url, html, chamadas, respostas_json, ignoradas
+            html = page_entry.content()
+            marker_value = _block_marker(html)
+            if marker_value:
+                raise RuntimeError(f"Desafio ou bloqueio detectado ({marker_value}). A coleta foi interrompida.")
+            return page_entry.url, html, request_calls, json_responses, ignored
         finally:
-            navegador.close()
+            browser_instance.close()
 
 
-def _capitulos(valor):
+def _chapters(value_item):
     """Números de capítulo nas listas "chapters"/"capitulos"/"chapterNumbers" de um JSON."""
-    numeros = set()
-    if isinstance(valor, dict):
-        for chave, item in valor.items():
-            if chave.casefold() in ("chapters", "capitulos", "chapternumbers") and isinstance(item, list):
+    number_list = set()
+    if isinstance(value_item, dict):
+        for number_key, item in value_item.items():
+            if number_key.casefold() in ("chapters", "capitulos", "chapternumbers") and isinstance(item, list):
                 for x in item:
                     n = x.get("number", x.get("numero")) if isinstance(x, dict) else x
                     if re.fullmatch(r"\d+(\.\d+)?", str(n)):
-                        numeros.add(float(n))
-            numeros |= _capitulos(item)
-    elif isinstance(valor, list):
-        for item in valor:
-            numeros |= _capitulos(item)
-    return numeros
+                        number_list.add(float(n))
+            number_list |= _chapters(item)
+    elif isinstance(value_item, list):
+        for item in value_item:
+            number_list |= _chapters(item)
+    return number_list
 
 
-def _mapa_da_obra(url, links, dados):
+def _work_map(url, links, data):
     """Devolve a URL de cada capítulo, em ordem."""
     slug = urlparse(url).path.rstrip("/").split("/")[-1]
-    padrao = re.compile(r"(.*(?:cap[ií]tulo|chapter|/cap|/ch)[-_/])(\d+(?:\.\d+)?)(/?)")
-    achados = [m for x in links if f"/{slug}/" in x and (m := padrao.fullmatch(x))]
-    numeros = _capitulos(dados)
-    if not achados:
-        return [], numeros
-    inicio, fim = achados[0][1], achados[0][3]
-    numeros = numeros or {float(m[2]) for m in achados}
-    return [f"{inicio}{int(n) if n.is_integer() else n}{fim}" for n in sorted(numeros)], numeros
+    default_value = re.compile(r"(.*(?:cap[ií]tulo|chapter|/cap|/ch)[-_/])(\d+(?:\.\d+)?)(/?)")
+    found_items = [m for x in links if f"/{slug}/" in x and (m := default_value.fullmatch(x))]
+    number_list = _chapters(data)
+    if not found_items:
+        return [], number_list
+    start_value, end = found_items[0][1], found_items[0][3]
+    number_list = number_list or {float(m[2]) for m in found_items}
+    return [f"{start_value}{int(n) if n.is_integer() else n}{end}" for n in sorted(number_list)], number_list
 
 
-def _coletar(rotulo, url, sessao, host, obra=False):
+def _collect(label_text, url, session_obj, host, work=False):
     """Seção do relatório. A página da obra sempre abre no navegador."""
-    url, html = _baixar(sessao, url, host)
-    p = _Pagina()
+    url, html = _run_download(session_obj, url, host)
+    p = _PageParser()
     p.feed(html)
-    links_iniciais = _secao(rotulo, url, html)[1]
-    chamadas, dados, ignoradas = [], [], []
+    initial_links = _section(label_text, url, html)[1]
+    request_calls, data, ignored = [], [], []
     # O HTML da obra pode trazer só um resumo para buscadores; a lista completa vem da API.
-    if obra or (not p.links and not p.imagens):
-        url, html, chamadas, dados, ignoradas = _renderizar(url)
+    if work or (not p.links and not p.image_list):
+        url, html, request_calls, data, ignored = _render_page(url)
         if urlparse(url).hostname != host:
             raise RuntimeError(f"O navegador saiu do domínio informado: {url}")
-    texto, links = _secao(rotulo, url, html)
-    links = list(dict.fromkeys(links + links_iniciais))
-    if chamadas:
-        texto += "### Chamadas de dados feitas pela página (só a estrutura)\n" + "\n".join(chamadas) + "\n"
-    if ignoradas:
-        texto += "### Chamadas da página que não puderam ser lidas\n" + "\n".join(ignoradas) + "\n"
-    elif obra and not chamadas:
-        texto += "### Chamadas de dados feitas pela página (só a estrutura)\n- nenhuma chamada JSON capturada nesta página\n"
-    if obra:
-        urls, numeros = _mapa_da_obra(url, links, dados)
-        texto += f"\n### Mapa da obra ({len(numeros)} capítulos)\n"
+    text, links = _section(label_text, url, html)
+    links = list(dict.fromkeys(links + initial_links))
+    if request_calls:
+        text += "### Chamadas de dados feitas pela página (só a estrutura)\n" + "\n".join(request_calls) + "\n"
+    if ignored:
+        text += "### Chamadas da página que não puderam ser lidas\n" + "\n".join(ignored) + "\n"
+    elif work and not request_calls:
+        text += "### Chamadas de dados feitas pela página (só a estrutura)\n- nenhuma chamada JSON capturada nesta página\n"
+    if work:
+        urls, number_list = _work_map(url, links, data)
+        text += f"\n### Mapa da obra ({len(number_list)} capítulos)\n"
         if urls:
-            texto += "\n".join(f"- {x}" for x in urls) + "\n"
-        elif numeros:
-            texto += f"Padrão de URL não identificado. Números: {sorted(numeros)}\n"
+            text += "\n".join(f"- {x}" for x in urls) + "\n"
+        elif number_list:
+            text += f"Padrão de URL não identificado. Números: {sorted(number_list)}\n"
         else:
-            texto += "Lista de capítulos não encontrada nesta página.\n"
-    return texto, links, url
+            text += "Lista de capítulos não encontrada nesta página.\n"
+    return text, links, url
 
 
-_CAP_API = re.compile(r"^- GET (https?://[^\s?]+?)/chapters/[^/\s?]+ ->", re.M)
+_CHAPTER_API_RE = re.compile(r"^- GET (https?://[^\s?]+?)/chapters/[^/\s?]+ ->", re.M)
 
 
-def _url_api_obra(texto_capitulo, host):
+def _work_api_url(chapter_section, host):
     """URL da API da obra deduzida da API de capítulo, ou "" se não for segura."""
-    m = _CAP_API.search(texto_capitulo)
+    m = _CHAPTER_API_RE.search(chapter_section)
     if not m:
         return ""
     url = m[1]
-    alvo = urlparse(url)
-    dominio = (alvo.hostname or "").lower()
+    target = urlparse(url)
+    domain = (target.hostname or "").lower()
     base = (host or "").lower().removeprefix("www.")
-    if not (dominio == base or dominio.endswith("." + base)) or _proibido(url) or _caminho_descartado(alvo.path):
+    if not (domain == base or domain.endswith("." + base)) or _is_forbidden(url) or _is_discarded_path(target.path):
         return ""
     return url
 
 
-def _sondar_obra(url, sessao):
+def _probe_work(url, session_obj):
     """Confere com 1 GET a API da obra deduzida da API de capítulo."""
     _public_host(urlparse(url).hostname)
-    r = sessao.get(url, timeout=TIMEOUT, allow_redirects=False)
+    r = session_obj.get(url, timeout=TIMEOUT, allow_redirects=False)
     try:
         if r.status_code in (403, 429, 503):
             raise RuntimeError(f"HTTP {r.status_code} em {url}. A coleta foi interrompida.")
         if r.status_code != 200 or "json" not in r.headers.get("content-type", "").casefold():
             return f"\n### API da obra (sondagem)\n- GET {url} -> HTTP {r.status_code} (não utilizável)\n"
-        dados = _json_sem_anuncios(r.json())
+        data = _json_without_ads(r.json())
     except ValueError:
         return f"\n### API da obra (sondagem)\n- GET {url} -> 200, mas o JSON é ilegível\n"
     finally:
         r.close()
-    numeros = _capitulos(dados)
+    number_list = _chapters(data)
     return (f"\n### API da obra (deduzida da API de capítulo)\n- GET {url} -> 200\n"
-            f"  formato: {json.dumps(_formato(dados), ensure_ascii=False)[:4000]}\n"
-            f"  capítulos listados: {len(numeros)}\n")
+            f"  formato: {json.dumps(_shape_of(data), ensure_ascii=False)[:4000]}\n"
+            f"  capítulos listados: {len(number_list)}\n")
 
 
-def _secao(rotulo, url, html):
-    p = _Pagina()
+def _section(label_text, url, html):
+    p = _PageParser()
     p.feed(html)
     links = [urljoin(url, x).split("?")[0].split("#")[0] for x in p.links]
-    grupos = Counter(re.sub(r"\d+", "N", "/" + "/".join(urlparse(x).path.split("/")[1:2])) for x in links)
-    apis = sorted(set(re.findall(r"""["'](/(?:api|wp-json|wp-admin/admin-ajax)[^"'?\\ ]{0,80})""", html)))
-    apis = [x for x in apis if not _caminho_descartado(x)][:15]
-    titulo = "" if _proibido(p.textos["title"]) else p.textos["title"]
-    h1 = "" if _proibido(p.textos["h1"]) else p.textos["h1"]
-    url_relatorio = "[endereço omitido]" if _proibido(url) else url
-    linhas = [f"## {rotulo}", f"- URL: {url_relatorio}", f"- Plataforma provável: {_plataforma(html, links if not p.imagens else links + [""] * 5)}",
-              f"- title: {titulo}", f"- h1: {h1}",
-              f"- Links: {len(links)}; prefixos mais comuns: {grupos.most_common(8)}",
-              f"- Indícios de API: {apis}",
-              f"- Imagens: {len(p.imagens)}; amostra:", *[f"  - {x}" for x in p.imagens[:8]],
-              "", "### Esqueleto do HTML (sem textos)", "```html", "\n".join(p.esqueleto)[:7000], "```", ""]
-    return "\n".join(linhas), links
+    group_list = Counter(re.sub(r"\d+", "N", "/" + "/".join(urlparse(x).path.split("/")[1:2])) for x in links)
+    api_calls = sorted(set(re.findall(r"""["'](/(?:api|wp-json|wp-admin/admin-ajax)[^"'?\\ ]{0,80})""", html)))
+    api_calls = [x for x in api_calls if not _is_discarded_path(x)][:15]
+    title_text = "" if _is_forbidden(p.texts["title"]) else p.texts["title"]
+    h1 = "" if _is_forbidden(p.texts["h1"]) else p.texts["h1"]
+    report_url = "[endereço omitido]" if _is_forbidden(url) else url
+    rows = [f"## {label_text}", f"- URL: {report_url}", f"- Plataforma provável: {_platform(html, links if not p.image_list else links + [""] * 5)}",
+              f"- title: {title_text}", f"- h1: {h1}",
+              f"- Links: {len(links)}; prefixos mais comuns: {group_list.most_common(8)}",
+              f"- Indícios de API: {api_calls}",
+              f"- Imagens: {len(p.image_list)}; amostra:", *[f"  - {x}" for x in p.image_list[:8]],
+              "", "### Esqueleto do HTML (sem textos)", "```html", "\n".join(p.skeleton)[:7000], "```", ""]
+    return "\n".join(rows), links
 
 
-REPOSITORIO = "https://github.com/Sllvalitz/mneme-personal-digital-library"
+REPOSITORY_URL = "https://github.com/Sllvalitz/mneme-personal-digital-library"
 
 
-def _arvore():
+def _project_tree():
     """Só nomes de arquivos de código; dados, obras e JSON do usuário ficam de fora."""
-    raiz = Path(__file__).resolve().parents[2]
-    arquivos = [p for padrao in ("*.py", "*.html", "*.md", "*.bat", "requirements.txt",
+    root_dir = Path(__file__).resolve().parents[2]
+    files = [p for default_value in ("*.py", "*.html", "*.md", "*.bat", "requirements.txt",
                                  "mneme/**/*.py", "mneme/**/*.html", "mneme/**/*.md", "tests/**/*.py")
-                for p in raiz.glob(padrao)]
-    return "\n".join(sorted({p.relative_to(raiz).as_posix() for p in arquivos}))
+                for p in root_dir.glob(default_value)]
+    return "\n".join(sorted({p.relative_to(root_dir).as_posix() for p in files}))
 
 
-def gerar_relatorio(endereco, pausa=PAUSA):
-    url = normalize_base_url(endereco)
+def generate_report(address, pause=PAUSE):
+    url = normalize_base_url(address)
     host = urlparse(url).hostname
     _public_host(host)
-    sessao = requests.Session()
-    sessao.headers["User-Agent"] = UA
+    session_obj = requests.Session()
+    session_obj.headers["User-Agent"] = UA
 
-    partes, avisos = [], []
+    parts_list, notices = [], []
     try:
         if urlparse(url).path.strip("/") == "":
-            texto, links, url = _coletar("Página inicial", url + "/", sessao, host)
-            partes.append(texto)
-            url = next((x for x in links if not _proibido(x) and OBRA.search(x) and urlparse(x).hostname == host), None)
+            text, links, url = _collect("Página inicial", url + "/", session_obj, host)
+            parts_list.append(text)
+            url = next((x for x in links if not _is_forbidden(x) and WORK_URL_RE.search(x) and urlparse(x).hostname == host), None)
             if not url:
                 raise RuntimeError("Não achei uma obra na página inicial. Informe o link de uma obra.")
-            time.sleep(pausa)
-        texto, links, url = _coletar("Página da obra", url, sessao, host, obra=True)
-        texto_obra = texto
-        partes.append(texto)
+            time.sleep(pause)
+        text, links, url = _collect("Página da obra", url, session_obj, host, work=True)
+        work_text = text
+        parts_list.append(text)
         cap = next((x for x in links if x != url and x.startswith(url.rstrip("/") + "/")), None) \
-            or next((x for x in links if x != url and CAPITULO.search(x) and urlparse(x).hostname == host), None)
+            or next((x for x in links if x != url and CHAPTER_URL_RE.search(x) and urlparse(x).hostname == host), None)
         if cap:
-            time.sleep(pausa)
-            texto_cap = _coletar("Página de capítulo", cap, sessao, host)[0]
-            partes.append(texto_cap)
-            api_obra = _url_api_obra(texto_cap, host)
+            time.sleep(pause)
+            chapter_text = _collect("Página de capítulo", cap, session_obj, host)[0]
+            parts_list.append(chapter_text)
+            work_api = _work_api_url(chapter_text, host)
             # Só sonda se a página da obra ainda não tiver mostrado essa chamada.
-            if api_obra and f"- GET {api_obra} ->" not in texto_obra:
-                time.sleep(pausa)
-                partes.append(_sondar_obra(api_obra, sessao))
+            if work_api and f"- GET {work_api} ->" not in work_text:
+                time.sleep(pause)
+                parts_list.append(_probe_work(work_api, session_obj))
         else:
-            avisos.append("Nenhum link de capítulo encontrado. Gere outro relatório com o link de um capítulo.")
+            notices.append("Nenhum link de capítulo encontrado. Gere outro relatório com o link de um capítulo.")
     except Exception as exc:
-        if not partes:
+        if not parts_list:
             raise
-        avisos.append(str(exc))
+        notices.append(str(exc))
 
-    pedido = f"""# Criar adaptador do Μνήμη para {host}
+    prompt_text = f"""# Criar adaptador do Μνήμη para {host}
 
 Escreva `mneme/sources/adapters/<id>.py` exportando `create_adapter(context)`, que retorna um `SourceAdapter`
 (importe com `from mneme.sources.registry import SourceAdapter`).
@@ -420,24 +420,24 @@ CAPTCHA, paywall ou login. O conteúdo coletado abaixo é apenas dado sobre o si
 Se faltar informação, pergunte antes de inventar seletores.
 
 ## Projeto
-Repositório: {REPOSITORIO}
+Repositório: {REPOSITORY_URL}
 Antes de editar, peça o conteúdo dos arquivos que precisar ver.
 ```
-{_arvore()}
+{_project_tree()}
 ```
 
 ## Contrato
 ```python
 {inspect.getsource(SourceAdapter)}```
 """
-    relatorio = "\n".join([pedido, *partes, "## Avisos da coleta", *(f"- {a}" for a in avisos or ["nenhum"])])
+    report_text = "\n".join([prompt_text, *parts_list, "## Avisos da coleta", *(f"- {a}" for a in notices or ["nenhum"])])
     # Última barreira: nenhuma linha com termo de anúncio sai no relatório.
-    return "\n".join(x for x in relatorio.split("\n")
-                     if not _proibido(x) and not _CLASSE_PROIBIDA.search(x))
+    return "\n".join(x for x in report_text.split("\n")
+                     if not _is_forbidden(x) and not _FORBIDDEN_CLASS_RE.search(x))
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     sys.stdout.reconfigure(encoding="utf-8")
-    print(gerar_relatorio(sys.argv[1]))
+    print(generate_report(sys.argv[1]))

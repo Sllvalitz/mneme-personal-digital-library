@@ -24,7 +24,7 @@ def main():
         for item in sorted(base.glob("capitulos_*.json")):
             print(f"  {item.name} -> data/imports/{item.name}")
         if (base / "LEIA-ME_Mneme.txt").exists(): print("  LEIA-ME_Mneme.txt -> data/archive/LEIA-ME_Mneme.txt")
-        if (base / "__pycache__").exists(): print("  __pycache__/ -> data/cache/python/")
+        if (base / "__pycache__").exists(): print("  __pycache__/ (cache do Python, será apagado)")
         for item in sorted(base.iterdir(), key=lambda p: p.name.casefold()):
             if layout._is_work_dir(item): print(f"  {item.name}/ -> data/obras/{item.name}/")
         return

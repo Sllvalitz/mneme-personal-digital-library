@@ -26,22 +26,22 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
-from mneme.core import engine as g
+from mneme.core import engine as core
 from mneme.sources.registry import SourceAdapter
 from mneme.sources import web_fetch as _web
 from mneme.sources.web_fetch import (
     _SearchHTMLParser, _clean_catalog_title, _fetch_metadata_with_engine, _fetch_search, _is_access_denial,
 )
 
-FONTE = "illusia"
+SOURCE_KEY = "illusia"
 SITE = "https://illusia.com.br"
 HOSTS = {"illusia.com.br", "www.illusia.com.br"}
-CONFIG_FONTES_PATH = g.BASE / "config_fontes.json"
-ARQ_TEXTO = "texto.json"
-ARQ_COMENTARIOS = "comentarios.json"
-ARQ_COMENTARIOS_RAW = "comentarios_raw.html"
+SOURCES_CONFIG_PATH = core.BASE / "config_fontes.json"
+TEXT_FILE = "texto.json"
+COMMENTS_FILE = "comentarios.json"
+RAW_COMMENTS_FILE = "comentarios_raw.html"
 
-PADRAO_CONFIG = {
+SOURCE_DEFAULTS = {
     "illusia": {
         "min_interval_seconds": 5.0,
         "daily_chapter_limit": 120,
@@ -55,80 +55,80 @@ PADRAO_CONFIG = {
 # --------------------------------------------------------------------------- #
 # Configuração própria da fonte (config.json do projeto não é alterado)
 # --------------------------------------------------------------------------- #
-def carregar_config_fontes(path=CONFIG_FONTES_PATH):
+def load_source_config(path=SOURCES_CONFIG_PATH):
     """Carrega config_fontes.json; cria os padrões se o arquivo não existir."""
     path = Path(path)
     if not path.exists():
-        dados = json.loads(json.dumps(PADRAO_CONFIG))
-        path.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return dados
+        data = json.loads(json.dumps(SOURCE_DEFAULTS))
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return data
     try:
-        dados = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Não foi possível ler {path.name}: {exc}. Corrija o arquivo; nenhum padrão será aplicado em silêncio.") from exc
-    if not isinstance(dados, dict) or not set(PADRAO_CONFIG).issubset(dados):
+    if not isinstance(data, dict) or not set(SOURCE_DEFAULTS).issubset(data):
         raise RuntimeError("config_fontes.json: seção obrigatória ausente: illusia.")
     # Outras fontes podem manter suas próprias opções sem invalidar o bloco legado.
-    for fonte_id, opcoes in dados.items():
-        if fonte_id not in PADRAO_CONFIG and (not isinstance(opcoes, dict) or not all(isinstance(k, str) for k in opcoes)):
-            raise RuntimeError(f"config_fontes.json: configuração inválida para a fonte {fonte_id!r}.")
-    for secao, padrao in PADRAO_CONFIG.items():
-        valor = dados[secao]
-        if not isinstance(valor, dict) or set(valor) != set(padrao):
-            raise RuntimeError(f"config_fontes.json: chaves inválidas na seção '{secao}'.")
-        for chave, ref in padrao.items():
-            item = valor[chave]
+    for source_key_id, options in data.items():
+        if source_key_id not in SOURCE_DEFAULTS and (not isinstance(options, dict) or not all(isinstance(k, str) for k in options)):
+            raise RuntimeError(f"config_fontes.json: configuração inválida para a fonte {source_key_id!r}.")
+    for section_name, default_value in SOURCE_DEFAULTS.items():
+        value_item = data[section_name]
+        if not isinstance(value_item, dict) or set(value_item) != set(default_value):
+            raise RuntimeError(f"config_fontes.json: chaves inválidas na seção '{section_name}'.")
+        for number_key, ref in default_value.items():
+            item = value_item[number_key]
             ok = isinstance(item, (int, float)) and not isinstance(item, bool)
             if isinstance(ref, int) and not isinstance(ref, bool) and ok:
                 ok = isinstance(item, int)
             if not ok or item < 0:
-                raise RuntimeError(f"config_fontes.json: '{secao}.{chave}' inválido.")
-    v = dados["illusia"]
+                raise RuntimeError(f"config_fontes.json: '{section_name}.{number_key}' inválido.")
+    v = data["illusia"]
     if (v["daily_chapter_limit"] < 1 or v["rolling_window_chapter_limit"] < 1
             or v["rolling_window_hours"] <= 0 or v["comments_wait_ms"] < 1000):
         raise RuntimeError("config_fontes.json: limites precisam ser maiores que zero.")
-    return dados
+    return data
 
 
 _LOCK = threading.Lock()
-_EST = {}
+_STATE = {}
 
 
-def _inicializar():
+def _initialize():
     with _LOCK:
-        if "ctrl" in _EST:
+        if "ctrl" in _STATE:
             return
-        cfg = carregar_config_fontes()["illusia"]
-        _EST["cfg"] = cfg
-        _EST["ctrl"] = g.RequestController(
+        cfg = load_source_config()["illusia"]
+        _STATE["cfg"] = cfg
+        _STATE["ctrl"] = core.RequestController(
             min_interval_seconds=cfg["min_interval_seconds"],
-            state_path=g.ROOT / "session_state_illusia.json",
-            retry_base_seconds=g.CONFIG["retry"]["base_delay_seconds"],
-            retry_max_attempts=g.CONFIG["retry"]["max_attempts"],
-            retry_max_delay_seconds=g.CONFIG["retry"]["max_delay_seconds"],
+            state_path=core.ROOT / "session_state_illusia.json",
+            retry_base_seconds=core.CONFIG["retry"]["base_delay_seconds"],
+            retry_max_attempts=core.CONFIG["retry"]["max_attempts"],
+            retry_max_delay_seconds=core.CONFIG["retry"]["max_delay_seconds"],
         )
-        _EST["budget"] = g.DailyChapterBudget(
-            g.ROOT / "quota_state_illusia.json", cfg["daily_chapter_limit"],
+        _STATE["budget"] = core.DailyChapterBudget(
+            core.ROOT / "quota_state_illusia.json", cfg["daily_chapter_limit"],
             cfg["rolling_window_chapter_limit"], cfg["rolling_window_hours"])
 
 
 def config():
-    _inicializar(); return _EST["cfg"]
+    _initialize(); return _STATE["cfg"]
 
 
-def controlador():
-    _inicializar(); return _EST["ctrl"]
+def controller():
+    _initialize(); return _STATE["ctrl"]
 
 
-def orcamento():
-    _inicializar(); return _EST["budget"]
+def budget():
+    _initialize(); return _STATE["budget"]
 
 
-def eh_obra_illusia(obra):
-    return str((obra or {}).get("fonte", "")).lower() == FONTE
+def is_illusia_work(work):
+    return str((work or {}).get("fonte", "")).lower() == SOURCE_KEY
 
 
-def eh_link_illusia(link):
+def is_illusia_link(link):
     try:
         return urlparse(str(link).strip()).netloc.lower() in HOSTS
     except ValueError:
@@ -139,168 +139,168 @@ def eh_link_illusia(link):
 # Mini-DOM (somente biblioteca padrão; o projeto não ganha dependências)
 # --------------------------------------------------------------------------- #
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-_IGNORAR = {"script", "style", "template", "noscript", "svg", "button", "form", "iframe"}
+_IGNORED_TAGS = {"script", "style", "template", "noscript", "svg", "button", "form", "iframe"}
 
 
-class No:
-    __slots__ = ("tag", "attrs", "filhos", "pai")
+class Node:
+    __slots__ = ("tag", "attrs", "children", "parent")
 
-    def __init__(self, tag, attrs=None, pai=None):
+    def __init__(self, tag, attrs=None, parent=None):
         self.tag = tag
         self.attrs = dict(attrs or [])
-        self.filhos = []
-        self.pai = pai
+        self.children = []
+        self.parent = parent
 
     def classes(self):
         return (self.attrs.get("class") or "").split()
 
 
-class _Construtor(HTMLParser):
+class _TreeBuilder(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.raiz = No("#raiz")
-        self.atual = self.raiz
+        self.root_dir = Node("#raiz")
+        self.current = self.root_dir
 
     def handle_starttag(self, tag, attrs):
-        n = No(tag, [(k, v or "") for k, v in attrs], self.atual)
-        self.atual.filhos.append(n)
+        n = Node(tag, [(k, v or "") for k, v in attrs], self.current)
+        self.current.children.append(n)
         if tag not in _VOID:
-            self.atual = n
+            self.current = n
 
     def handle_startendtag(self, tag, attrs):
-        self.atual.filhos.append(No(tag, [(k, v or "") for k, v in attrs], self.atual))
+        self.current.children.append(Node(tag, [(k, v or "") for k, v in attrs], self.current))
 
     def handle_endtag(self, tag):
-        p = self.atual
+        p = self.current
         while p is not None and p.tag != tag:
-            p = p.pai
-        if p is not None and p is not self.raiz:
-            self.atual = p.pai
+            p = p.parent
+        if p is not None and p is not self.root_dir:
+            self.current = p.parent
 
     def handle_data(self, data):
-        self.atual.filhos.append(data)
+        self.current.children.append(data)
 
 
-def parse_dom(texto_html):
-    c = _Construtor()
-    c.feed(texto_html)
+def parse_dom(html_text):
+    c = _TreeBuilder()
+    c.feed(html_text)
     c.close()
-    return c.raiz
+    return c.root_dir
 
 
-def varrer(raiz):
-    pilha = [raiz]
-    while pilha:
-        n = pilha.pop()
+def walk(root_dir):
+    stack = [root_dir]
+    while stack:
+        n = stack.pop()
         yield n
-        pilha.extend(f for f in reversed(n.filhos) if isinstance(f, No))
+        stack.extend(f for f in reversed(n.children) if isinstance(f, Node))
 
 
-def _casa(n, tag=None, classe=None, id_=None, contem=None):
+def _node_matches(n, tag=None, css_class=None, id_=None, contains=None):
     if tag and n.tag != tag:
         return False
     if id_ and n.attrs.get("id") != id_:
         return False
-    if classe and classe not in n.classes():
+    if css_class and css_class not in n.classes():
         return False
-    if contem and not any(contem in c for c in n.classes()):
+    if contains and not any(contains in c for c in n.classes()):
         return False
     return True
 
 
-def achar(raiz, **kw):
-    for n in varrer(raiz):
-        if n is not raiz and _casa(n, **kw):
+def find_node(root_dir, **kw):
+    for n in walk(root_dir):
+        if n is not root_dir and _node_matches(n, **kw):
             return n
     return None
 
 
-def achar_todos(raiz, **kw):
-    return [n for n in varrer(raiz) if n is not raiz and _casa(n, **kw)]
+def find_all_nodes(root_dir, **kw):
+    return [n for n in walk(root_dir) if n is not root_dir and _node_matches(n, **kw)]
 
 
-def texto(no):
-    partes = []
-    pilha = [no]
-    while pilha:
-        n = pilha.pop()
+def node_text(node):
+    parts_list = []
+    stack = [node]
+    while stack:
+        n = stack.pop()
         if isinstance(n, str):
-            partes.append(n)
+            parts_list.append(n)
             continue
-        if n.tag in _IGNORAR and n is not no:
+        if n.tag in _IGNORED_TAGS and n is not node:
             continue
-        pilha.extend(reversed(n.filhos))
-    return re.sub(r"\s+", " ", "".join(partes)).strip()
+        stack.extend(reversed(n.children))
+    return re.sub(r"\s+", " ", "".join(parts_list)).strip()
 
 
-def _meta(raiz, **attrs):
-    for n in varrer(raiz):
+def _meta(root_dir, **attrs):
+    for n in walk(root_dir):
         if n.tag == "meta" and all(n.attrs.get(k) == v for k, v in attrs.items()):
             return n.attrs.get("content", "")
     return ""
 
 
-def _link_rel(raiz, rel):
-    for n in varrer(raiz):
+def _link_rel(root_dir, rel):
+    for n in walk(root_dir):
         if n.tag == "link" and n.attrs.get("rel") == rel:
             return n.attrs.get("href", "")
     return ""
 
 
-def _checar_desafio(texto_html, ctrl=None):
-    amostra = texto_html[:6000]
-    if re.search(r"<title>\s*(Just a moment|Attention Required|Um momento)", amostra, re.I) or "cf-chl" in amostra:
+def _check_challenge(html_text, ctrl=None):
+    sample = html_text[:6000]
+    if re.search(r"<title>\s*(Just a moment|Attention Required|Um momento)", sample, re.I) or "cf-chl" in sample:
         if ctrl is not None:
             ctrl.activate_block("desafio_verificacao", 403, "Página de verificação detectada (HTTP 200)")
-        raise g.SiteBlockedError("O site apresentou uma página de verificação. A operação foi interrompida sem tentar contorná-la.")
+        raise core.SiteBlockedError("O site apresentou uma página de verificação. A operação foi interrompida sem tentar contorná-la.")
 
 
-def _agora():
+def _utc_timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
 # --------------------------------------------------------------------------- #
 # Mapa da obra (página /story/SLUG/)
 # --------------------------------------------------------------------------- #
-def normalizar_link(link):
+def normalize_link(link):
     link = str(link).strip()
     p = urlparse(link)
     if p.scheme not in ("http", "https") or p.netloc.lower() not in HOSTS:
         raise ValueError("Cole um link válido de uma obra em illusia.com.br.")
-    partes = [x for x in p.path.split("/") if x]
-    if len(partes) < 2 or partes[0] != "story":
+    parts_list = [x for x in p.path.split("/") if x]
+    if len(parts_list) < 2 or parts_list[0] != "story":
         raise ValueError("O link precisa apontar para /story/SLUG/ (página da obra ou de um capítulo).")
-    slug = partes[1]
+    slug = parts_list[1]
     return f"{SITE}/story/{slug}/", slug
 
 
-def _inteiro(s):
+def _to_int(s):
     d = re.sub(r"\D", "", str(s or ""))
     return int(d) if d else 0
 
 
-def _iso_de_unix(valor):
+def _iso_from_unix(value_item):
     try:
-        return datetime.fromtimestamp(int(valor), timezone.utc).isoformat()
+        return datetime.fromtimestamp(int(value_item), timezone.utc).isoformat()
     except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
-def parse_mapa(texto_html, slug=None):
+def parse_map(html_text, slug=None):
     """Extrai metadados e a lista completa de capítulos da página da obra."""
-    raiz = parse_dom(texto_html)
-    canon = _link_rel(raiz, "canonical")
+    root_dir = parse_dom(html_text)
+    canon = _link_rel(root_dir, "canonical")
     m = re.search(r"/story/([^/]+)/?$", urlparse(canon).path) if canon else None
     slug = (m.group(1) if m else None) or slug
     if not slug:
         raise RuntimeError("Não consegui identificar o endereço (slug) da obra no HTML.")
 
-    itens = [n for n in achar_todos(raiz, tag="li", classe="chapter-group__list-item") if n.attrs.get("data-post-id")]
-    if not itens:
+    entries = [n for n in find_all_nodes(root_dir, tag="li", css_class="chapter-group__list-item") if n.attrs.get("data-post-id")]
+    if not entries:
         raise RuntimeError("Não encontrei a lista de capítulos no HTML. O formato da página pode ter mudado.")
 
     story_id = ""
-    for n in varrer(raiz):
+    for n in walk(root_dir):
         for c in n.classes():
             mm = re.fullmatch(r"_story-(\d+)", c)
             if mm:
@@ -309,125 +309,125 @@ def parse_mapa(texto_html, slug=None):
         if story_id:
             break
     if not story_id:
-        story_id = _inteiro(urlparse(_link_rel(raiz, "shortlink")).query.replace("p=", "")) or ""
+        story_id = _to_int(urlparse(_link_rel(root_dir, "shortlink")).query.replace("p=", "")) or ""
     if not story_id:
         raise RuntimeError("Não consegui identificar o ID da obra no HTML.")
 
-    caps, vistos = [], set()
-    for li in itens:
-        a = achar(li, tag="a", classe="chapter-group__list-item-link")
+    caps, seen_items = [], set()
+    for li in entries:
+        a = find_node(li, tag="a", css_class="chapter-group__list-item-link")
         if a is None or not a.attrs.get("href"):
             continue
-        titulo = texto(a)
-        marc = achar(li, classe="illusia-ch-marker__num")
-        numero_txt = texto(marc) if marc is not None else ""
-        if not re.fullmatch(r"\d+(\.\d+)?", numero_txt):
-            mn = re.search(r"Cap[ií]tulo\s+(\d+(?:\.\d+)?)", titulo, re.I)
-            numero_txt = mn.group(1) if mn else ""
-        if not numero_txt:
+        title_text = node_text(a)
+        marker_node = find_node(li, css_class="illusia-ch-marker__num")
+        number_text = node_text(marker_node) if marker_node is not None else ""
+        if not re.fullmatch(r"\d+(\.\d+)?", number_text):
+            mn = re.search(r"Cap[ií]tulo\s+(\d+(?:\.\d+)?)", title_text, re.I)
+            number_text = mn.group(1) if mn else ""
+        if not number_text:
             continue
-        numero = g.chave(numero_txt)
+        chapter_num = core.number_key(number_text)
         pid = str(li.attrs["data-post-id"])
-        if numero in vistos or pid in {c["id"] for c in caps[-3:]}:
+        if chapter_num in seen_items or pid in {c["id"] for c in caps[-3:]}:
             continue
-        vistos.add(numero)
-        tm = achar(li, tag="time")
-        pal = achar(li, classe="chapter-group__list-item-words")
-        caps.append({"id": pid, "numero": numero, "titulo": titulo, "url": a.attrs["href"],
-                     "data": _iso_de_unix(tm.attrs.get("datetime")) if tm is not None else None,
-                     "palavras": _inteiro(texto(pal)) if pal is not None else 0, "idioma": "pt-BR"})
+        seen_items.add(chapter_num)
+        tm = find_node(li, tag="time")
+        words_node = find_node(li, css_class="chapter-group__list-item-words")
+        caps.append({"id": pid, "numero": chapter_num, "titulo": title_text, "url": a.attrs["href"],
+                     "data": _iso_from_unix(tm.attrs.get("datetime")) if tm is not None else None,
+                     "palavras": _to_int(node_text(words_node)) if words_node is not None else 0, "idioma": "pt-BR"})
     if not caps:
         raise RuntimeError("A lista de capítulos veio vazia.")
     caps.sort(key=lambda c: float(c["numero"]))
 
-    h1 = achar(raiz, classe="illusia-single-story__title")
-    titulo_obra = texto(h1) if h1 is not None else ""
-    if not titulo_obra:
-        t = achar(raiz, tag="title")
-        titulo_obra = re.sub(r"\s*[–-]\s*Illusia\s*$", "", texto(t)) if t is not None else slug
-    cred1 = achar(raiz, classe="illusia-single-story__credits-primary")
-    cred2 = achar(raiz, classe="illusia-single-story__credits-secondary")
-    status = achar(raiz, classe="story__status")
-    desc = achar(raiz, classe="illusia-single-story__description")
-    descricao = "\n\n".join(t for t in (texto(p) for p in achar_todos(desc, tag="p")) if t) if desc is not None else ""
-    generos = [texto(a) for a in achar_todos(raiz, tag="a", contem="tag-pill") if "_taxonomy-genre" in a.classes()]
-    nacion = [texto(a) for a in achar_todos(raiz, tag="a", contem="tag-pill") if "_taxonomy-fandom" in a.classes()]
-    ano = None
+    h1 = find_node(root_dir, css_class="illusia-single-story__title")
+    work_title = node_text(h1) if h1 is not None else ""
+    if not work_title:
+        t = find_node(root_dir, tag="title")
+        work_title = re.sub(r"\s*[–-]\s*Illusia\s*$", "", node_text(t)) if t is not None else slug
+    cred1 = find_node(root_dir, css_class="illusia-single-story__credits-primary")
+    cred2 = find_node(root_dir, css_class="illusia-single-story__credits-secondary")
+    status = find_node(root_dir, css_class="story__status")
+    desc = find_node(root_dir, css_class="illusia-single-story__description")
+    summary = "\n\n".join(t for t in (node_text(p) for p in find_all_nodes(desc, tag="p")) if t) if desc is not None else ""
+    genres = [node_text(a) for a in find_all_nodes(root_dir, tag="a", contains="tag-pill") if "_taxonomy-genre" in a.classes()]
+    origin_country = [node_text(a) for a in find_all_nodes(root_dir, tag="a", contains="tag-pill") if "_taxonomy-fandom" in a.classes()]
+    year = None
     if caps[0].get("data"):
-        ano = caps[0]["data"][:4]
+        year = caps[0]["data"][:4]
 
-    aviso = None
-    ultimo = float(caps[-1]["numero"])
-    if ultimo > len(caps) * 1.05 + 5:
-        aviso = (f"A lista tem {len(caps)} capítulos, mas o último é o {caps[-1]['numero']}. "
+    notice = None
+    last = float(caps[-1]["numero"])
+    if last > len(caps) * 1.05 + 5:
+        notice = (f"A lista tem {len(caps)} capítulos, mas o último é o {caps[-1]['numero']}. "
                  "A página pode ter vindo parcial; confira antes de baixar tudo.")
 
     return {
-        "id": str(story_id), "slug": slug, "nome": titulo_obra or slug, "url": f"{SITE}/story/{slug}",
-        "capitulos": caps, "aviso": aviso,
-        "fonte": FONTE, "content_type": "novel", "idioma_padrao": "pt-BR", "baixar_comentarios": False,
+        "id": str(story_id), "slug": slug, "nome": work_title or slug, "url": f"{SITE}/story/{slug}",
+        "capitulos": caps, "aviso": notice,
+        "fonte": SOURCE_KEY, "content_type": "novel", "idioma_padrao": "pt-BR", "baixar_comentarios": False,
         "metadados": {
-            "provider": "illusia", "provider_id": str(story_id), "title": titulo_obra,
-            "description": descricao, "cover_url": _meta(raiz, property="og:image"),
-            "genres": generos, "year": ano, "chapters": len(caps),
-            "author": (texto(achar(cred1, tag="a")) if cred1 is not None and achar(cred1, tag="a") is not None else ""),
+            "provider": "illusia", "provider_id": str(story_id), "title": work_title,
+            "description": summary, "cover_url": _meta(root_dir, property="og:image"),
+            "genres": genres, "year": year, "chapters": len(caps),
+            "author": (node_text(find_node(cred1, tag="a")) if cred1 is not None and find_node(cred1, tag="a") is not None else ""),
             "artist": "", "source_url": f"{SITE}/story/{slug}/", "content_type": "novel",
             "category": "web_novel", "default_language": "pt-BR",
-            "format": "Web novel", "country": nacion[0] if nacion else "",
-            "translator": (texto(achar(cred2, tag="a")) if cred2 is not None and achar(cred2, tag="a") is not None else ""),
-            "status": re.sub(r"\s+", " ", texto(status)) if status is not None else "",
+            "format": "Web novel", "country": origin_country[0] if origin_country else "",
+            "translator": (node_text(find_node(cred2, tag="a")) if cred2 is not None and find_node(cred2, tag="a") is not None else ""),
+            "status": re.sub(r"\s+", " ", node_text(status)) if status is not None else "",
         },
     }
 
 
 def _browser_html(url):
     """Lê uma página pelo Edge Playwright visível, sem contornar recusas."""
-    if g.sync_playwright is None:
+    if core.sync_playwright is None:
         raise RuntimeError("Playwright não está instalado para a fonte Illusia.")
-    manager=g.sync_playwright(); browser=None
+    manager=core.sync_playwright(); browser=None
     try:
         pw=manager.start(); browser=pw.chromium.launch(channel="msedge",headless=False)
-        page=browser.new_page(user_agent=getattr(g,"UA",None))
-        response=page.goto(url,wait_until="domcontentloaded",timeout=g.CONFIG["timeouts"]["browser_navigation_ms"])
+        page=browser.new_page(user_agent=getattr(core,"UA",None))
+        response=page.goto(url,wait_until="domcontentloaded",timeout=core.CONFIG["timeouts"]["browser_navigation_ms"])
         status=response.status if response else None
         if status in (403,429,503):
             raise RuntimeError(f"HTTP {status}: a fonte recusou o acesso pelo navegador; nenhuma tentativa de contorno será feita.")
         if status and status>=400: raise RuntimeError(f"HTTP {status}: página não disponível.")
-        corpo=page.content(); _checar_desafio(corpo,controlador())
-        return corpo
+        body=page.content(); _check_challenge(body,controller())
+        return body
     finally:
         if browser is not None: browser.close()
         try: manager.stop()
         except Exception: pass
 
 
-def _falha_recuperavel(exc):
+def _is_recoverable(exc):
     msg=str(exc).casefold()
     return not any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror","captcha","challenge","idade mínima","age verification"))
 
 
-def obter_mapa(link, engine="native", fallback_playwright=True):
+def get_map(link, engine="native", fallback_playwright=True):
     """Obtém mapa pelo mecanismo configurado; navegador é fallback em falhas recuperáveis."""
-    url, slug = normalizar_link(link)
-    ctrl = controlador()
+    url, slug = normalize_link(link)
+    ctrl = controller()
     if engine == "playwright":
-        return parse_mapa(_browser_html(url), slug)
+        return parse_map(_browser_html(url), slug)
     ctrl.ensure_allowed()
     try:
         r = ctrl.execute_with_retry(
             "mapa_da_obra_illusia",
-            lambda: g.requests.get(url, headers=g.HEADERS, timeout=g.CONFIG["timeouts"]["http_seconds"]),
-            retryable_exceptions=g.RETRYABLE_NETWORK_ERRORS)
+            lambda: core.requests.get(url, headers=core.HEADERS, timeout=core.CONFIG["timeouts"]["http_seconds"]),
+            retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
         if r.status_code in (403,429,503):
             ctrl.activate_block("mapa_da_obra_illusia",r.status_code,"A fonte recusou a leitura do mapa.")
             raise RuntimeError(f"HTTP {r.status_code}: acesso recusado.")
         r.raise_for_status()
-        corpo = r.content.decode("utf-8", "replace")
-        _checar_desafio(corpo, ctrl)
-        return parse_mapa(corpo, slug)
+        body = r.content.decode("utf-8", "replace")
+        _check_challenge(body, ctrl)
+        return parse_map(body, slug)
     except Exception as exc:
-        if not fallback_playwright or not _falha_recuperavel(exc): raise
-        return parse_mapa(_browser_html(url), slug)
+        if not fallback_playwright or not _is_recoverable(exc): raise
+        return parse_map(_browser_html(url), slug)
 
 
 # --------------------------------------------------------------------------- #
@@ -435,530 +435,530 @@ def obter_mapa(link, engine="native", fallback_playwright=True):
 # --------------------------------------------------------------------------- #
 _INLINE = {"em": "em", "i": "em", "strong": "strong", "b": "strong", "u": "u", "s": "s",
            "del": "s", "strike": "s", "sub": "sub"}
-_TITULOS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
 
-def _num_nota(no):
-    a = achar(no, tag="a")
+def _note_number(node):
+    a = find_node(node, tag="a")
     href = a.attrs.get("href", "") if a is not None else ""
     m = re.search(r"fn-(\d+)", href)
     if m:
         return int(m.group(1))
-    return _inteiro(texto(no)) or None
+    return _to_int(node_text(node)) or None
 
 
-def _inline(no, saida):
-    for f in no.filhos:
+def _inline(node, output_parts):
+    for f in node.children:
         if isinstance(f, str):
-            saida.append(_html.escape(f, quote=False))
+            output_parts.append(_html.escape(f, quote=False))
             continue
         t = f.tag
-        if t in _IGNORAR:
+        if t in _IGNORED_TAGS:
             continue
         if t == "br":
-            saida.append("<br>")
-        elif t == "sup" and ("illusia-fn-sup" in f.classes() or achar(f, classe="illusia-fn-ref") is not None):
-            n = _num_nota(f)
+            output_parts.append("<br>")
+        elif t == "sup" and ("illusia-fn-sup" in f.classes() or find_node(f, css_class="illusia-fn-ref") is not None):
+            n = _note_number(f)
             if n:
-                saida.append(f'<sup data-fn="{n}">{n}</sup>')
+                output_parts.append(f'<sup data-fn="{n}">{n}</sup>')
         elif t in _INLINE:
             tag = _INLINE[t]
-            saida.append(f"<{tag}>")
-            _inline(f, saida)
-            saida.append(f"</{tag}>")
+            output_parts.append(f"<{tag}>")
+            _inline(f, output_parts)
+            output_parts.append(f"</{tag}>")
         else:
-            _inline(f, saida)
+            _inline(f, output_parts)
 
 
-def html_inline(no):
+def inline_html(node):
     s = []
-    _inline(no, s)
+    _inline(node, s)
     out = re.sub(r"\s+", " ", "".join(s)).strip()
     out = re.sub(r"<(em|strong|u|s|sub)>\s*</\1>", "", out)
     return re.sub(r"\s*<br>\s*$", "", out)
 
 
-def _texto_puro(h):
+def _plain_text(h):
     return re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", "", h))).strip()
 
 
-def _blocos(no, saida):
-    for f in no.filhos:
+def _blocks(node, output_parts):
+    for f in node.children:
         if isinstance(f, str):
             continue
         t = f.tag
         cls = f.classes()
-        if t in _IGNORAR or t == "aside" or any(c.startswith("illusia-fn") for c in cls):
+        if t in _IGNORED_TAGS or t == "aside" or any(c.startswith("illusia-fn") for c in cls):
             continue
         if t == "p":
-            h = html_inline(f)
-            if _texto_puro(h) or "<br>" in h:
-                saida.append({"t": "p", "h": h})
-        elif t in _TITULOS:
-            h = html_inline(f)
-            if _texto_puro(h):
-                saida.append({"t": "h", "h": h})
+            h = inline_html(f)
+            if _plain_text(h) or "<br>" in h:
+                output_parts.append({"t": "p", "h": h})
+        elif t in _HEADING_TAGS:
+            h = inline_html(f)
+            if _plain_text(h):
+                output_parts.append({"t": "h", "h": h})
         elif t == "hr":
-            saida.append({"t": "hr"})
+            output_parts.append({"t": "hr"})
         elif t == "blockquote":
-            ps = achar_todos(f, tag="p")
+            ps = find_all_nodes(f, tag="p")
             for p in (ps or [f]):
-                h = html_inline(p)
-                if _texto_puro(h):
-                    saida.append({"t": "q", "h": h})
+                h = inline_html(p)
+                if _plain_text(h):
+                    output_parts.append({"t": "q", "h": h})
         elif t in ("ul", "ol"):
-            for i, li in enumerate(achar_todos(f, tag="li"), 1):
-                h = html_inline(li)
-                if _texto_puro(h):
-                    saida.append({"t": "p", "h": (f"{i}. " if t == "ol" else "• ") + h})
+            for i, li in enumerate(find_all_nodes(f, tag="li"), 1):
+                h = inline_html(li)
+                if _plain_text(h):
+                    output_parts.append({"t": "p", "h": (f"{i}. " if t == "ol" else "• ") + h})
         elif t in ("div", "section", "article", "figure", "center", "main"):
-            _blocos(f, saida)
+            _blocks(f, output_parts)
         else:
-            h = html_inline(f)
-            if _texto_puro(h):
-                saida.append({"t": "p", "h": h})
+            h = inline_html(f)
+            if _plain_text(h):
+                output_parts.append({"t": "p", "h": h})
 
 
-def parse_capitulo(texto_html, url=None):
+def parse_chapter(html_text, url=None):
     """Extrai título, texto e notas de rodapé de uma página de capítulo."""
-    raiz = parse_dom(texto_html)
-    sec = achar(raiz, tag="section", id_="chapter-content") or achar(raiz, id_="chapter-content")
+    root_dir = parse_dom(html_text)
+    sec = find_node(root_dir, tag="section", id_="chapter-content") or find_node(root_dir, id_="chapter-content")
     if sec is None:
         raise RuntimeError("Não encontrei o texto do capítulo (#chapter-content). O formato da página pode ter mudado.")
-    blocos = []
-    _blocos(sec, blocos)
-    notas = []
-    for li in achar_todos(sec, tag="li", contem="illusia-fn-item"):
+    block_list = []
+    _blocks(sec, block_list)
+    note_list = []
+    for li in find_all_nodes(sec, tag="li", contains="illusia-fn-item"):
         m = re.search(r"fn-(\d+)", li.attrs.get("id", ""))
-        c = achar(li, classe="illusia-fn-content")
-        h = html_inline(c if c is not None else li)
-        if _texto_puro(h):
-            notas.append({"n": int(m.group(1)) if m else len(notas) + 1, "h": h})
-    if not blocos:
+        c = find_node(li, css_class="illusia-fn-content")
+        h = inline_html(c if c is not None else li)
+        if _plain_text(h):
+            note_list.append({"n": int(m.group(1)) if m else len(note_list) + 1, "h": h})
+    if not block_list:
         raise RuntimeError("O capítulo veio sem parágrafos de texto.")
 
-    h1 = achar(raiz, classe="chapter__title")
-    titulo = texto(h1) if h1 is not None else ""
-    if not titulo:
-        t = achar(raiz, tag="title")
-        titulo = re.sub(r"\s*[–-]\s*Illusia\s*$", "", texto(t)) if t is not None else ""
-    c1 = achar(raiz, classe="chapter__credits-primary")
-    c2 = achar(raiz, classe="chapter__credits-secondary")
-    com = achar(raiz, id_="comments")
-    html_tag = next((n for n in raiz.filhos if isinstance(n, No) and n.tag == "html"), None)
-    idioma = (html_tag.attrs.get("lang") if html_tag is not None else "") or "pt-BR"
-    plano = " ".join(_texto_puro(b.get("h", "")) for b in blocos)
+    h1 = find_node(root_dir, css_class="chapter__title")
+    title_text = node_text(h1) if h1 is not None else ""
+    if not title_text:
+        t = find_node(root_dir, tag="title")
+        title_text = re.sub(r"\s*[–-]\s*Illusia\s*$", "", node_text(t)) if t is not None else ""
+    c1 = find_node(root_dir, css_class="chapter__credits-primary")
+    c2 = find_node(root_dir, css_class="chapter__credits-secondary")
+    comments_element = find_node(root_dir, id_="comments")
+    html_tag = next((n for n in root_dir.children if isinstance(n, Node) and n.tag == "html"), None)
+    language_code = (html_tag.attrs.get("lang") if html_tag is not None else "") or "pt-BR"
+    plan = " ".join(_plain_text(b.get("h", "")) for b in block_list)
     return {
-        "titulo": titulo, "autor": texto(achar(c1, tag="a")) if c1 is not None and achar(c1, tag="a") is not None else "",
-        "tradutor": texto(achar(c2, tag="a")) if c2 is not None and achar(c2, tag="a") is not None else "",
-        "idioma": "pt-BR" if idioma.lower().replace("_", "-") in ("pt-br", "pt") else idioma,
-        "post_id": (com.attrs.get("data-post-id") if com is not None else "") or "",
-        "url_origem": _meta(raiz, property="og:url") or url or "",
-        "blocos": blocos, "notas": notas, "palavras": len(re.findall(r"\w+", plano)),
+        "titulo": title_text, "autor": node_text(find_node(c1, tag="a")) if c1 is not None and find_node(c1, tag="a") is not None else "",
+        "tradutor": node_text(find_node(c2, tag="a")) if c2 is not None and find_node(c2, tag="a") is not None else "",
+        "idioma": "pt-BR" if language_code.lower().replace("_", "-") in ("pt-br", "pt") else language_code,
+        "post_id": (comments_element.attrs.get("data-post-id") if comments_element is not None else "") or "",
+        "url_origem": _meta(root_dir, property="og:url") or url or "",
+        "blocos": block_list, "notas": note_list, "palavras": len(re.findall(r"\w+", plan)),
     }
 
 
 # --------------------------------------------------------------------------- #
 # Comentários (página renderizada; heurístico, ver README)
 # --------------------------------------------------------------------------- #
-def _id_comentario(n):
+def _comment_id(n):
     m = re.fullmatch(r"(?:div-)?comment-(\d+)", n.attrs.get("id", ""))
     return m.group(1) if m else None
 
 
-def _proprios(no, conjunto):
-    pilha = list(reversed([f for f in no.filhos if isinstance(f, No)]))
-    while pilha:
-        n = pilha.pop()
-        if id(n) in conjunto:
+def _own_nodes(node, node_set):
+    stack = list(reversed([f for f in node.children if isinstance(f, Node)]))
+    while stack:
+        n = stack.pop()
+        if id(n) in node_set:
             continue
         yield n
-        pilha.extend(reversed([f for f in n.filhos if isinstance(f, No)]))
+        stack.extend(reversed([f for f in n.children if isinstance(f, Node)]))
 
 
-def _primeiro_com(nos, padroes, exclui=("avatar",)):
-    for p in padroes:
-        for n in nos:
-            if any(p in c.lower() and not any(x in c.lower() for x in exclui) for c in n.classes()):
-                t = texto(n)
+def _first_with(nodes, patterns, excluded=("avatar",)):
+    for p in patterns:
+        for n in nodes:
+            if any(p in c.lower() and not any(x in c.lower() for x in excluded) for c in n.classes()):
+                t = node_text(n)
                 if t:
                     return n, t
     return None, ""
 
 
-def parse_comentarios(texto_html, limite=2000):
+def parse_comments(html_text, limit=2000):
     """Interpreta o HTML renderizado de #comments. Devolve (lista_aninhada, total)."""
-    raiz = parse_dom(texto_html)
-    cont = achar(raiz, id_="comments") or raiz
-    candidatos = [n for n in varrer(cont) if _id_comentario(n)]
-    por_id = {}
-    for n in candidatos:  # prefere o elemento mais externo de cada comentário
-        cid = _id_comentario(n)
-        if cid not in por_id:
-            por_id[cid] = n
-    nos = {cid: n for cid, n in por_id.items()}
-    conj = {id(n) for n in nos.values()}
-    ordem = list(nos)[:limite]
-    itens = {}
-    for cid in ordem:
-        n = nos[cid]
-        proprios = list(_proprios(n, conj))
-        _, autor = _primeiro_com(proprios, ["comment__author", "comment-author", "author-name", "author"])
-        tm = next((x for x in proprios if x.tag == "time"), None)
+    root_dir = parse_dom(html_text)
+    container = find_node(root_dir, id_="comments") or root_dir
+    candidate_list = [n for n in walk(container) if _comment_id(n)]
+    tasks_by_id = {}
+    for n in candidate_list:  # prefere o elemento mais externo de cada comentário
+        cid = _comment_id(n)
+        if cid not in tasks_by_id:
+            tasks_by_id[cid] = n
+    nodes = {cid: n for cid, n in tasks_by_id.items()}
+    id_set = {id(n) for n in nodes.values()}
+    order_index = list(nodes)[:limit]
+    entries = {}
+    for cid in order_index:
+        n = nodes[cid]
+        own = list(_own_nodes(n, id_set))
+        _, author = _first_with(own, ["comment__author", "comment-author", "author-name", "author"])
+        tm = next((x for x in own if x.tag == "time"), None)
         data = None
         if tm is not None:
             dt = tm.attrs.get("datetime", "")
-            data = _iso_de_unix(dt) if dt.isdigit() else (dt or texto(tm))
+            data = _iso_from_unix(dt) if dt.isdigit() else (dt or node_text(tm))
         if not data:
-            _, data = _primeiro_com(proprios, ["date", "time"])
-        corpo, _ = _primeiro_com(proprios, ["comment__content", "comment-content", "comment__body", "comment-body", "comment-text", "content"])
-        paragrafos = []
-        if corpo is not None:
-            ps = [x for x in _proprios(corpo, conj) if x.tag == "p"]
-            paragrafos = [texto(p) for p in ps if texto(p)] or ([texto(corpo)] if texto(corpo) else [])
+            _, data = _first_with(own, ["date", "time"])
+        body, _ = _first_with(own, ["comment__content", "comment-content", "comment__body", "comment-body", "comment-text", "content"])
+        paragraphs = []
+        if body is not None:
+            ps = [x for x in _own_nodes(body, id_set) if x.tag == "p"]
+            paragraphs = [node_text(p) for p in ps if node_text(p)] or ([node_text(body)] if node_text(body) else [])
         else:
-            paragrafos = [texto(x) for x in proprios if x.tag == "p" and texto(x)]
-        likes_no, likes_txt = _primeiro_com(proprios, ["like"])
-        spoiler = any("spoiler" in c.lower() for x in ([corpo] if corpo is not None else []) + (list(_proprios(corpo, conj)) if corpo is not None else []) for c in x.classes())
-        itens[cid] = {"id": cid, "autor": (autor or "Anônimo")[:120], "data": data or None,
-                      "texto": [p[:6000] for p in paragrafos][:80], "spoiler": bool(spoiler),
-                      "likes": _inteiro(likes_txt) if likes_txt and _inteiro(likes_txt) < 10**7 else None,
+            paragraphs = [node_text(x) for x in own if x.tag == "p" and node_text(x)]
+        likes_no, likes_txt = _first_with(own, ["like"])
+        spoiler = any("spoiler" in c.lower() for x in ([body] if body is not None else []) + (list(_own_nodes(body, id_set)) if body is not None else []) for c in x.classes())
+        entries[cid] = {"id": cid, "autor": (author or "Anônimo")[:120], "data": data or None,
+                      "texto": [p[:6000] for p in paragraphs][:80], "spoiler": bool(spoiler),
+                      "likes": _to_int(likes_txt) if likes_txt and _to_int(likes_txt) < 10**7 else None,
                       "respostas": []}
-    raizes = []
-    for cid in ordem:
-        pai = nos[cid].pai
+    roots = []
+    for cid in order_index:
+        parent = nodes[cid].parent
         pid = None
-        while pai is not None:
-            if id(pai) in conj:
-                pid = next((k for k in ordem if nos[k] is pai), None)
+        while parent is not None:
+            if id(parent) in id_set:
+                pid = next((k for k in order_index if nodes[k] is parent), None)
                 break
-            pai = pai.pai
-        (itens[pid]["respostas"] if pid in itens else raizes).append(itens[cid])
-    return [c for c in raizes if c["texto"]], len([c for c in itens.values() if c["texto"]])
+            parent = parent.parent
+        (entries[pid]["respostas"] if pid in entries else roots).append(entries[cid])
+    return [c for c in roots if c["texto"]], len([c for c in entries.values() if c["texto"]])
 
 
 # --------------------------------------------------------------------------- #
 # Armazenamento local
 # --------------------------------------------------------------------------- #
-def _json_atomico(path, dados):
+def _write_json_atomic(path, data):
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
-    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(path)
 
 
 def _sha(path):
     h = hashlib.sha256()
     with Path(path).open("rb") as f:
-        for bloco in iter(lambda: f.read(65536), b""):
-            h.update(bloco)
+        for block in iter(lambda: f.read(65536), b""):
+            h.update(block)
     return h.hexdigest()
 
 
-def _ultimo_hash_manifesto(pasta, arquivo=ARQ_TEXTO):
-    mf = Path(pasta) / "manifesto.jsonl"
-    ultimo = None
+def _last_manifest_hash(folder_path, file=TEXT_FILE):
+    mf = Path(folder_path) / "manifesto.jsonl"
+    last = None
     if mf.is_file():
-        for linha in mf.read_text(encoding="utf-8", errors="replace").splitlines():
+        for row in mf.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
-                reg = json.loads(linha)
+                reg = json.loads(row)
             except ValueError:
                 continue
-            if reg.get("arquivo") == arquivo:
-                ultimo = reg.get("sha256")
-    return ultimo
+            if reg.get("arquivo") == file:
+                last = reg.get("sha256")
+    return last
 
 
-def validar_texto(pasta):
+def validate_text(folder_path):
     """(ok, motivo). Confere JSON, blocos e SHA-256 do manifesto quando existir."""
-    arq = Path(pasta) / ARQ_TEXTO
-    if not arq.is_file() or arq.stat().st_size < 20:
+    file_path = Path(folder_path) / TEXT_FILE
+    if not file_path.is_file() or file_path.stat().st_size < 20:
         return False, "texto.json ausente"
     try:
-        dados = json.loads(arq.read_text(encoding="utf-8"))
+        data = json.loads(file_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False, "texto.json ilegível"
-    if not isinstance(dados, dict) or not dados.get("blocos"):
+    if not isinstance(data, dict) or not data.get("blocos"):
         return False, "texto.json sem conteúdo"
-    esperado = _ultimo_hash_manifesto(pasta)
-    if esperado and esperado != _sha(arq):
+    expected = _last_manifest_hash(folder_path)
+    if expected and expected != _sha(file_path):
         return False, "hash divergente do manifesto"
     return True, ""
 
 
-def ler_texto(pasta):
-    arq = Path(pasta) / ARQ_TEXTO
-    return json.loads(arq.read_text(encoding="utf-8"))
+def read_text_content(folder_path):
+    file_path = Path(folder_path) / TEXT_FILE
+    return json.loads(file_path.read_text(encoding="utf-8"))
 
 
-def ler_comentarios(pasta):
-    arq = Path(pasta) / ARQ_COMENTARIOS
-    if not arq.is_file():
+def read_comments(folder_path):
+    file_path = Path(folder_path) / COMMENTS_FILE
+    if not file_path.is_file():
         return None
-    return json.loads(arq.read_text(encoding="utf-8"))
+    return json.loads(file_path.read_text(encoding="utf-8"))
 
 
-def salvar_texto(pasta, cap, parsed, metodo):
-    pasta = Path(pasta)
-    pasta.mkdir(parents=True, exist_ok=True)
-    dados = {
-        "versao": 1, "fonte": FONTE, "numero": cap["numero"], "id": str(cap["id"]),
+def save_text(folder_path, cap, parsed, method_name):
+    folder_path = Path(folder_path)
+    folder_path.mkdir(parents=True, exist_ok=True)
+    data = {
+        "versao": 1, "fonte": SOURCE_KEY, "numero": cap["numero"], "id": str(cap["id"]),
         "titulo": cap.get("titulo") or parsed.get("titulo") or f"Capítulo {cap['numero']}",
         "titulo_pagina": parsed.get("titulo"), "autor": parsed.get("autor"), "tradutor": parsed.get("tradutor"),
         "idioma": parsed.get("idioma") or "pt-BR", "url_origem": cap.get("url") or parsed.get("url_origem"),
-        "palavras": parsed["palavras"], "coletado_em_utc": _agora(),
+        "palavras": parsed["palavras"], "coletado_em_utc": _utc_timestamp(),
         "blocos": parsed["blocos"], "notas": parsed["notas"],
     }
-    arq = pasta / ARQ_TEXTO
-    _json_atomico(arq, dados)
-    reg = {"arquivo": ARQ_TEXTO, "url_origem": dados["url_origem"], "bytes": arq.stat().st_size,
-           "sha256": _sha(arq), "coletado_em_utc": dados["coletado_em_utc"], "metodo_coleta": metodo}
-    with (pasta / "manifesto.jsonl").open("a", encoding="utf-8") as f:
+    file_path = folder_path / TEXT_FILE
+    _write_json_atomic(file_path, data)
+    reg = {"arquivo": TEXT_FILE, "url_origem": data["url_origem"], "bytes": file_path.stat().st_size,
+           "sha256": _sha(file_path), "coletado_em_utc": data["coletado_em_utc"], "metodo_coleta": method_name}
+    with (folder_path / "manifesto.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(reg, ensure_ascii=False) + "\n")
-    (pasta / ".ok").touch()
-    return dados
+    (folder_path / ".ok").touch()
+    return data
 
 
-def salvar_comentarios(pasta, post_id, html_renderizado):
-    pasta = Path(pasta)
-    lista, total = parse_comentarios(html_renderizado)
-    aviso = None
+def save_comments(folder_path, post_id, rendered_html):
+    folder_path = Path(folder_path)
+    entry_list, total = parse_comments(rendered_html)
+    notice = None
     if total == 0:
-        bruto = texto(parse_dom(html_renderizado))
-        if len(bruto) > 400:
-            (pasta / ARQ_COMENTARIOS_RAW).write_text(html_renderizado[:2_000_000], encoding="utf-8")
-            aviso = "estrutura de comentários não reconhecida; HTML salvo em comentarios_raw.html para análise"
-    _json_atomico(pasta / ARQ_COMENTARIOS, {"versao": 1, "fonte": FONTE, "post_id": post_id,
-                                            "coletado_em_utc": _agora(), "total": total,
-                                            "aviso": aviso, "comentarios": lista})
-    return total, aviso
+        raw_html = node_text(parse_dom(rendered_html))
+        if len(raw_html) > 400:
+            (folder_path / RAW_COMMENTS_FILE).write_text(rendered_html[:2_000_000], encoding="utf-8")
+            notice = "estrutura de comentários não reconhecida; HTML salvo em comentarios_raw.html para análise"
+    _write_json_atomic(folder_path / COMMENTS_FILE, {"versao": 1, "fonte": SOURCE_KEY, "post_id": post_id,
+                                            "coletado_em_utc": _utc_timestamp(), "total": total,
+                                            "aviso": notice, "comentarios": entry_list})
+    return total, notice
 
 
 # --------------------------------------------------------------------------- #
 # Integridade (versão em texto das verificações do gerenciador)
 # --------------------------------------------------------------------------- #
-def verificar_obra(obra, detalhado=True):
-    raiz = g.raiz_obra(obra)
-    completos = incompletos = sem_dados = 0
-    for c in g.carregar_caps(obra):
-        n = g.chave(c["numero"])
-        pasta = raiz / g.pasta_cap(n)
-        ok, motivo = validar_texto(pasta)
-        if ok and (pasta / ".ok").exists():
-            completos += 1
-        elif not (pasta / ARQ_TEXTO).exists():
-            incompletos += 1
-            if detalhado:
+def verify_work(work, detailed=True):
+    root_dir = core.work_root(work)
+    complete_list = incomplete = without_data = 0
+    for c in core.load_chapters(work):
+        n = core.number_key(c["numero"])
+        folder_path = root_dir / core.chapter_folder_name(n)
+        ok, reason_text = validate_text(folder_path)
+        if ok and (folder_path / ".ok").exists():
+            complete_list += 1
+        elif not (folder_path / TEXT_FILE).exists():
+            incomplete += 1
+            if detailed:
                 print(f"  Cap. {n}: sem texto local")
         else:
-            incompletos += 1
-            if detalhado:
-                print(f"  Cap. {n}: {motivo or 'sem marcador .ok'}")
-    print(f"Obra: {obra['nome']} | Completos: {completos} | Incompletos: {incompletos}")
-    return completos, incompletos, sem_dados
+            incomplete += 1
+            if detailed:
+                print(f"  Cap. {n}: {reason_text or 'sem marcador .ok'}")
+    print(f"Obra: {work['nome']} | Completos: {complete_list} | Incompletos: {incomplete}")
+    return complete_list, incomplete, without_data
 
 
-def reconciliar_obra(obra, aplicar=False):
+def reconcile_work(work, apply=False):
     """Devolve [(numero, {'faltantes_ou_invalidos': [...]}, erro)] no formato esperado pela interface."""
-    raiz = g.raiz_obra(obra)
-    resultado = []
-    for c in g.carregar_caps(obra):
-        n = g.chave(c["numero"])
-        pasta = raiz / g.pasta_cap(n)
-        if not pasta.is_dir():
+    root_dir = core.work_root(work)
+    outcome = []
+    for c in core.load_chapters(work):
+        n = core.number_key(c["numero"])
+        folder_path = root_dir / core.chapter_folder_name(n)
+        if not folder_path.is_dir():
             continue
-        ok, motivo = validar_texto(pasta)
-        tem_ok = (pasta / ".ok").exists()
-        problemas = []
+        ok, reason_text = validate_text(folder_path)
+        has_ok = (folder_path / ".ok").exists()
+        problem_list = []
         try:
-            if (pasta / ARQ_TEXTO).exists() and not ok:
-                problemas.append(motivo)
-                if aplicar:
-                    g._mover_para_quarentena(pasta / ARQ_TEXTO, pasta)
-                    (pasta / ".ok").unlink(missing_ok=True)
-            elif ok and not tem_ok and aplicar:
-                (pasta / ".ok").touch()
-            elif tem_ok and not (pasta / ARQ_TEXTO).exists():
-                problemas.append(".ok sem texto")
-                if aplicar:
-                    (pasta / ".ok").unlink(missing_ok=True)
-            for tmp in pasta.glob("*.part"):
-                problemas.append(f"temporário {tmp.name}")
-                if aplicar:
-                    g._mover_para_quarentena(tmp, pasta)
-            resultado.append((n, {"faltantes_ou_invalidos": problemas}, None))
+            if (folder_path / TEXT_FILE).exists() and not ok:
+                problem_list.append(reason_text)
+                if apply:
+                    core._move_to_quarantine(folder_path / TEXT_FILE, folder_path)
+                    (folder_path / ".ok").unlink(missing_ok=True)
+            elif ok and not has_ok and apply:
+                (folder_path / ".ok").touch()
+            elif has_ok and not (folder_path / TEXT_FILE).exists():
+                problem_list.append(".ok sem texto")
+                if apply:
+                    (folder_path / ".ok").unlink(missing_ok=True)
+            for tmp in folder_path.glob("*.part"):
+                problem_list.append(f"temporário {tmp.name}")
+                if apply:
+                    core._move_to_quarantine(tmp, folder_path)
+            outcome.append((n, {"faltantes_ou_invalidos": problem_list}, None))
         except Exception as e:  # relatório por capítulo, sem interromper a obra
-            resultado.append((n, None, str(e)))
-    return resultado
+            outcome.append((n, None, str(e)))
+    return outcome
 
 
 # --------------------------------------------------------------------------- #
 # Download
 # --------------------------------------------------------------------------- #
-def _buscar_http(ctrl, url):
+def _fetch_http(ctrl, url):
     r = ctrl.execute_with_retry(
-        "capitulo_novel", lambda: g.requests.get(url, headers=g.HEADERS, timeout=g.CONFIG["timeouts"]["http_seconds"]),
-        retryable_exceptions=g.RETRYABLE_NETWORK_ERRORS)
+        "capitulo_novel", lambda: core.requests.get(url, headers=core.HEADERS, timeout=core.CONFIG["timeouts"]["http_seconds"]),
+        retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
     if r.status_code in (403, 429, 503):
         ctrl.activate_block("capitulo_novel", r.status_code, "A fonte recusou o acesso ao capítulo.")
         raise RuntimeError(f"HTTP {r.status_code}: acesso recusado.")
     if r.status_code in (404, 410):
         raise RuntimeError(f"HTTP {r.status_code}: capítulo não encontrado na fonte.")
     r.raise_for_status()
-    corpo = r.content.decode("utf-8", "replace")
-    _checar_desafio(corpo, ctrl)
-    return corpo
+    body = r.content.decode("utf-8", "replace")
+    _check_challenge(body, ctrl)
+    return body
 
 
-def _buscar_navegador(page, ctrl, url, espera_ms):
+def _fetch_browser(page, ctrl, url, wait_ms):
     """Uma navegação: devolve (HTML bruto do servidor, HTML renderizado de #comments ou None)."""
     resp = ctrl.execute_with_retry(
         "capitulo_novel_navegador",
-        lambda: page.goto(url, wait_until="domcontentloaded", timeout=g.CONFIG["timeouts"]["browser_navigation_ms"]),
-        retryable_exceptions=g.RETRYABLE_NETWORK_ERRORS)
+        lambda: page.goto(url, wait_until="domcontentloaded", timeout=core.CONFIG["timeouts"]["browser_navigation_ms"]),
+        retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
     if resp is None or resp.status != 200:
         raise RuntimeError(f"HTTP {resp.status if resp else 'sem resposta'}; download interrompido sem contornar bloqueios.")
     # No modo navegador, a fonte dos dados é o DOM efetivamente carregado.
-    bruto = page.content()
-    _checar_desafio(bruto, ctrl)
-    com = None
+    raw_html = page.content()
+    _check_challenge(raw_html, ctrl)
+    comments_element = None
     try:
-        page.wait_for_selector("#comments", timeout=espera_ms)
+        page.wait_for_selector("#comments", timeout=wait_ms)
         # o tema carrega os comentários só quando a seção entra na tela
         page.evaluate("() => { const c = document.querySelector('#comments'); if (c) c.scrollIntoView({block: 'center'}); }")
         page.wait_for_function(
             "() => { const c = document.querySelector('#comments'); return !!c && !c.querySelector('.comments-skeleton'); }",
-            timeout=espera_ms)
-        com = page.eval_on_selector("#comments", "e => e.outerHTML")
-    except g.PlaywrightTimeoutError:
-        com = None
-    return bruto, com
+            timeout=wait_ms)
+        comments_element = page.eval_on_selector("#comments", "e => e.outerHTML")
+    except core.PlaywrightTimeoutError:
+        comments_element = None
+    return raw_html, comments_element
 
 
-def baixar_obra(obra, intervalo=None, engine="native", fallback_playwright=True):
+def download_work(work, interval=None, engine="native", fallback_playwright=True):
     """Baixa capítulos usando o mecanismo selecionado, com fallback recuperável."""
-    g.CANCEL_DOWNLOAD.clear()
-    cfg, ctrl, orc = config(), controlador(), orcamento()
-    caps = g.filtrar_capitulos_intervalo(g.carregar_caps(obra), intervalo)
-    raiz = g.raiz_obra(obra)
+    core.CANCEL_DOWNLOAD.clear()
+    cfg, ctrl, budget_info = config(), controller(), budget()
+    caps = core.filter_chapter_range(core.load_chapters(work), interval)
+    root_dir = core.work_root(work)
     if not caps:
         print("Nenhum capítulo encontrado no intervalo informado.")
         return {"status": "failed", "reason": "empty_interval", "chapters": 0}
-    quer_com = bool(obra.get("baixar_comentarios"))
-    if (engine == "playwright" or quer_com or fallback_playwright) and g.sync_playwright is None:
+    wants_comments = bool(work.get("baixar_comentarios"))
+    if (engine == "playwright" or wants_comments or fallback_playwright) and core.sync_playwright is None:
         if engine == "playwright":
             return {"status":"failed","reason":"playwright_unavailable","chapters":0}
         print("AVISO: Playwright não instalado; fallback/comentários indisponíveis.")
-        quer_com = False
+        wants_comments = False
         fallback_playwright = False
-    usar_browser = engine == "playwright"
-    work_id = str(obra.get("id", obra.get("slug", "obra")))
-    print(f"\nObra: {obra['nome']} (Illusia) | comentários: {'sim' if quer_com else 'não'} | {len(caps)} capítulo(s) no intervalo")
-    g.log_event("info", "download_session_started", "Sessão de download iniciada", work_id=work_id,
-                work_name=obra.get("nome"), operation="download_novel")
+    use_browser = engine == "playwright"
+    work_id = str(work.get("id", work.get("slug", "obra")))
+    print(f"\nObra: {work['nome']} (Illusia) | comentários: {'sim' if wants_comments else 'não'} | {len(caps)} capítulo(s) no intervalo")
+    core.log_event("info", "download_session_started", "Sessão de download iniciada", work_id=work_id,
+                work_name=work.get("nome"), operation="download_novel")
 
     manager = pw = browser = page = None
-    processados = erros = textos = comentarios = 0
-    motivo_parada = "completed"
+    processed = error_list = texts = comments = 0
+    stop_reason = "completed"
     try:
         for pos, c in enumerate(caps, 1):
-            if g.CANCEL_DOWNLOAD.is_set():
-                motivo_parada = "cancelled"
+            if core.CANCEL_DOWNLOAD.is_set():
+                stop_reason = "cancelled"
                 break
-            n = g.chave(c["numero"])
-            pasta = raiz / g.pasta_cap(n)
-            pasta.mkdir(parents=True, exist_ok=True)
-            texto_ok = (pasta / ".ok").exists() and validar_texto(pasta)[0]
-            com_ok = (pasta / ARQ_COMENTARIOS).exists()
-            if texto_ok and (not quer_com or com_ok):
+            n = core.number_key(c["numero"])
+            folder_path = root_dir / core.chapter_folder_name(n)
+            folder_path.mkdir(parents=True, exist_ok=True)
+            text_ok = (folder_path / ".ok").exists() and validate_text(folder_path)[0]
+            comments_ok = (folder_path / COMMENTS_FILE).exists()
+            if text_ok and (not wants_comments or comments_ok):
                 continue
-            if (pasta / ".ok").exists() and not texto_ok:
-                (pasta / ".ok").unlink(missing_ok=True)
+            if (folder_path / ".ok").exists() and not text_ok:
+                (folder_path / ".ok").unlink(missing_ok=True)
             try:
-                b = orc.reserve(work_id, c["id"])
-            except (g.DailyLimitReached, g.RollingWindowLimitReached) as e:
+                b = budget_info.reserve(work_id, c["id"])
+            except (core.DailyLimitReached, core.RollingWindowLimitReached) as e:
                 print(f"\nLIMITE: {e}")
-                motivo_parada = "paused_limit"
+                stop_reason = "paused_limit"
                 break
-            print(f"[{pos}/{len(caps)}] Capítulo {n} — {'texto + comentários' if quer_com else 'texto'} "
+            print(f"[{pos}/{len(caps)}] Capítulo {n} — {'texto + comentários' if wants_comments else 'texto'} "
                   f"(dia: {b['used']}/{b['limit']} | {b['window_hours']:g}h: {b['window_used']}/{b['window_limit']})")
-            g.log_event("info", "chapter_started", "Processamento do capítulo iniciado", work_id=work_id,
-                        work_name=obra.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n))
+            core.log_event("info", "chapter_started", "Processamento do capítulo iniciado", work_id=work_id,
+                        work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n))
             try:
                 url = c.get("url") or ""
                 if urlparse(url).netloc.lower() not in HOSTS:
                     raise RuntimeError("URL do capítulo fora do domínio esperado; ignorado.")
-                com_html = None
-                if usar_browser:
+                with_html = None
+                if use_browser:
                     if page is None:
-                        manager = g.sync_playwright()
+                        manager = core.sync_playwright()
                         pw = manager.start()
                         browser = pw.chromium.launch(channel="msedge", headless=False)
                         page = browser.new_page()
-                    bruto, com_html = _buscar_navegador(page, ctrl, url, cfg["comments_wait_ms"] if quer_com else 1000)
-                    metodo = "Playwright/Microsoft Edge"
+                    raw_html, with_html = _fetch_browser(page, ctrl, url, cfg["comments_wait_ms"] if wants_comments else 1000)
+                    method_name = "Playwright/Microsoft Edge"
                 else:
                     try:
-                        bruto = _buscar_http(ctrl, url) if not texto_ok else None
-                        com_html = bruto if quer_com else None
-                        metodo = "requests"
+                        raw_html = _fetch_http(ctrl, url) if not text_ok else None
+                        with_html = raw_html if wants_comments else None
+                        method_name = "requests"
                     except Exception as native_exc:
-                        if not fallback_playwright or not _falha_recuperavel(native_exc):
+                        if not fallback_playwright or not _is_recoverable(native_exc):
                             raise
                         if page is None:
-                            manager = g.sync_playwright(); pw = manager.start()
+                            manager = core.sync_playwright(); pw = manager.start()
                             browser = pw.chromium.launch(channel="msedge", headless=False); page = browser.new_page()
-                        bruto, com_html = _buscar_navegador(page, ctrl, url, 1000)
-                        metodo = "Playwright/Microsoft Edge (fallback)"
+                        raw_html, with_html = _fetch_browser(page, ctrl, url, 1000)
+                        method_name = "Playwright/Microsoft Edge (fallback)"
                 post_id = ""
-                if not texto_ok:
+                if not text_ok:
                     try:
-                        parsed = parse_capitulo(bruto, url)
+                        parsed = parse_chapter(raw_html, url)
                     except Exception as parse_exc:
-                        if engine != "native" or not fallback_playwright or not _falha_recuperavel(parse_exc):
+                        if engine != "native" or not fallback_playwright or not _is_recoverable(parse_exc):
                             raise
                         if page is None:
-                            manager = g.sync_playwright(); pw = manager.start()
+                            manager = core.sync_playwright(); pw = manager.start()
                             browser = pw.chromium.launch(channel="msedge", headless=False); page = browser.new_page()
-                        bruto, com_html = _buscar_navegador(page, ctrl, url, cfg["comments_wait_ms"] if quer_com else 1000)
-                        metodo = "Playwright/Microsoft Edge (fallback de extração)"
-                        parsed = parse_capitulo(bruto, url)
+                        raw_html, with_html = _fetch_browser(page, ctrl, url, cfg["comments_wait_ms"] if wants_comments else 1000)
+                        method_name = "Playwright/Microsoft Edge (fallback de extração)"
+                        parsed = parse_chapter(raw_html, url)
                     post_id = parsed.get("post_id") or str(c["id"])
-                    dados = salvar_texto(pasta, c, parsed, metodo)
-                    textos += 1
-                    print(f"  TEXTO SALVO: {dados['palavras']} palavras, {len(dados['notas'])} nota(s).")
-                    g.log_event("info", "chapter_completed", "Capítulo concluído", work_id=work_id,
-                                work_name=obra.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
+                    data = save_text(folder_path, c, parsed, method_name)
+                    texts += 1
+                    print(f"  TEXTO SALVO: {data['palavras']} palavras, {len(data['notas'])} nota(s).")
+                    core.log_event("info", "chapter_completed", "Capítulo concluído", work_id=work_id,
+                                work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
                                 pages_total=1, pages_downloaded=1)
-                if quer_com:
-                    if quer_com and com_html:
-                        total, aviso = salvar_comentarios(pasta, post_id or str(c["id"]), com_html)
-                        comentarios += 1
-                        print(f"  COMENTÁRIOS: {total}" + (f" — {aviso}" if aviso else ""))
-                    elif quer_com:
+                if wants_comments:
+                    if wants_comments and with_html:
+                        total, notice = save_comments(folder_path, post_id or str(c["id"]), with_html)
+                        comments += 1
+                        print(f"  COMENTÁRIOS: {total}" + (f" — {notice}" if notice else ""))
+                    elif wants_comments:
                         print("  Comentários não carregaram a tempo; o texto foi mantido. Rode o capítulo de novo para tentar outra vez.")
-                processados += 1
+                processed += 1
             except Exception as e:
-                erros += 1
+                error_list += 1
                 print(f"  ERRO: {e}")
-                g.log_event("error", "chapter_failed", "Falha no processamento do capítulo", work_id=work_id,
-                            work_name=obra.get("nome"), chapter_id=str(c.get("id", "")), chapter_number=str(n),
+                core.log_event("error", "chapter_failed", "Falha no processamento do capítulo", work_id=work_id,
+                            work_name=work.get("nome"), chapter_id=str(c.get("id", "")), chapter_number=str(n),
                             error_type=type(e).__name__)
-                with (raiz / "falhas.txt").open("a", encoding="utf-8") as f:
+                with (root_dir / "falhas.txt").open("a", encoding="utf-8") as f:
                     f.write(f"Capítulo {n}: {e}\n")
                 msg = str(e)
-                if isinstance(e, (g.SiteBlockedError, g.PersistentBlockError)) or any(k in msg for k in ("HTTP 403", "HTTP 429", "HTTP 503")):
+                if isinstance(e, (core.SiteBlockedError, core.PersistentBlockError)) or any(k in msg for k in ("HTTP 403", "HTTP 429", "HTTP 503")):
                     print("\nAcesso recusado ou bloqueio persistente. O download foi encerrado para não gerar novas requisições.")
-                    motivo_parada = "blocked"
+                    stop_reason = "blocked"
                     break
-        print(f"\nSessão encerrada. Capítulos tentados: {processados}; textos salvos: {textos}; "
-              f"comentários coletados: {comentarios}; falhas: {erros}.")
-        g.log_event("info", "download_session_finished", "Sessão de download encerrada", work_id=work_id,
-                    work_name=obra.get("nome"), operation="download_novel", attempt=processados,
-                    error_type="none" if erros == 0 else "chapter_errors")
-        status = motivo_parada if motivo_parada != "completed" else ("failed" if erros else "completed")
-        return {"status": status, "chapters": processados, "errors": erros, "texts_saved": textos,
-                "comments_saved": comentarios, "pages_downloaded": textos}
+        print(f"\nSessão encerrada. Capítulos tentados: {processed}; textos salvos: {texts}; "
+              f"comentários coletados: {comments}; falhas: {error_list}.")
+        core.log_event("info", "download_session_finished", "Sessão de download encerrada", work_id=work_id,
+                    work_name=work.get("nome"), operation="download_novel", attempt=processed,
+                    error_type="none" if error_list == 0 else "chapter_errors")
+        status = stop_reason if stop_reason != "completed" else ("failed" if error_list else "completed")
+        return {"status": status, "chapters": processed, "errors": error_list, "texts_saved": texts,
+                "comments_saved": comments, "pages_downloaded": texts}
     finally:
         try:
             if browser is not None:
@@ -1015,18 +1015,18 @@ def create_adapter(core=None):
     module = sys.modules[__name__]
 
     def metadata(work, engine="native", fallback_playwright=True):
-        return obter_mapa(str((work or {}).get("url") or ""), engine=engine,
+        return get_map(str((work or {}).get("url") or ""), engine=engine,
                           fallback_playwright=fallback_playwright)["metadados"]
 
     return SourceAdapter(
-        source_id=FONTE, display_name="Illusia", content_kind="text",
+        source_id=SOURCE_KEY, display_name="Illusia", content_kind="text",
         supports_comments=True, _module=module,
-        _controller_getter=controlador, _budget_getter=orcamento,
-        _url_detector=eh_link_illusia, _work_detector=eh_obra_illusia,
-        _map_getter=obter_mapa,
-        _download=lambda work, interval, **kw: baixar_obra(work, intervalo=interval, **kw),
-        _verify=lambda work, detalhado=True: verificar_obra(work, detalhado=detalhado),
-        _reconcile=lambda work, aplicar=False: reconciliar_obra(work, aplicar=aplicar),
-        text_filename=ARQ_TEXTO, comments_filename=ARQ_COMENTARIOS,
+        _controller_getter=controller, _budget_getter=budget,
+        _url_detector=is_illusia_link, _work_detector=is_illusia_work,
+        _map_getter=get_map,
+        _download=lambda work, interval, **kw: download_work(work, interval=interval, **kw),
+        _verify=lambda work, detailed=True: verify_work(work, detailed=detailed),
+        _reconcile=lambda work, apply=False: reconcile_work(work, apply=apply),
+        text_filename=TEXT_FILE, comments_filename=COMMENTS_FILE,
         _search_catalog=lambda query, **kw: _search_illusia(module, query, **kw),
         _metadata_getter=metadata)

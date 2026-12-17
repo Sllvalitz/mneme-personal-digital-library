@@ -68,7 +68,8 @@ def prepare_layout() -> list[str]:
         _move_no_overwrite(legacy_readme, DATA_DIR / "archive" / legacy_readme.name, report)
     old_pycache = BASE_DIR / "__pycache__"
     if old_pycache.exists():
-        _move_no_overwrite(old_pycache, DATA_DIR / "cache" / "python", report)
+        # É só cache do Python (recriado quando necessário): pode ser apagado.
+        shutil.rmtree(old_pycache, ignore_errors=True)
 
     # Pastas de obras: somente diretórios reconhecidos por seus dois mapas.
     for item in sorted(BASE_DIR.iterdir(), key=lambda p: p.name.casefold()):

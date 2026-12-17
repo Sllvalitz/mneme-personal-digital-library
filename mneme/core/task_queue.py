@@ -8,18 +8,18 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATUS_VALIDOS = {"pending", "running", "completed", "failed", "interrupted", "paused_limit", "cancelled"}
+VALID_STATUSES = {"pending", "running", "completed", "failed", "interrupted", "paused_limit", "cancelled"}
 
 
-def _agora():
+def _utc_timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
-def carregar_fila(path, recuperar=True):
-    """recuperar=True marca tarefas "running" como "interrupted" (use só na inicialização do programa)."""
+def load_queue(path, recover=True):
+    """recover=True marca tarefas "running" como "interrupted" (use só na inicialização do programa)."""
     path = Path(path)
     if not path.exists():
-        return {"version": 1, "updated_at": _agora(), "tasks": []}
+        return {"version": 1, "updated_at": _utc_timestamp(), "tasks": []}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -27,24 +27,24 @@ def carregar_fila(path, recuperar=True):
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("tasks"), list):
         raise ValueError("Estrutura da fila inválida; arquivo preservado.")
     for task in data["tasks"]:
-        if not isinstance(task, dict) or task.get("status") not in STATUS_VALIDOS:
+        if not isinstance(task, dict) or task.get("status") not in VALID_STATUSES:
             raise ValueError("Há uma tarefa inválida na fila; arquivo preservado.")
     changed = False
-    for task in (data["tasks"] if recuperar else []):
+    for task in (data["tasks"] if recover else []):
         if task["status"] == "running":
             task["status"] = "interrupted"
-            task["updated_at"] = _agora()
+            task["updated_at"] = _utc_timestamp()
             changed = True
     if changed:
-        salvar_fila(path, data)
+        save_queue(path, data)
     return data
 
 
-def salvar_fila(path, data):
+def save_queue(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = dict(data)
-    payload["updated_at"] = _agora()
+    payload["updated_at"] = _utc_timestamp()
     fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
@@ -58,51 +58,51 @@ def salvar_fila(path, data):
             os.unlink(tmp_name)
 
 
-def adicionar_tarefa(data, obra, modo, inicio=None, fim=None):
-    if modo not in {"obra_inteira", "intervalo"}:
+def add_task(data, work, run_mode, start_value=None, end=None):
+    if run_mode not in {"obra_inteira", "intervalo"}:
         raise ValueError("Modo de tarefa inválido.")
-    if modo == "intervalo":
-        if inicio is None or fim is None or float(inicio) > float(fim):
+    if run_mode == "intervalo":
+        if start_value is None or end is None or float(start_value) > float(end):
             raise ValueError("Intervalo inválido: capítulo inicial deve ser menor ou igual ao final.")
-        inicio, fim = str(inicio), str(fim)
+        start_value, end = str(start_value), str(end)
     else:
-        inicio = fim = None
+        start_value = end = None
     task = {
         "id": uuid.uuid4().hex[:12],
-        "work_id": str(obra.get("id", "")),
-        "source_id": str(obra.get("fonte", "lycantoons") or "lycantoons"),
-        "slug": str(obra.get("slug", "")),
-        "work_name": str(obra.get("nome", obra.get("slug", "Obra"))),
-        "mode": modo,
-        "start": inicio,
-        "end": fim,
+        "work_id": str(work.get("id", "")),
+        "source_id": str(work.get("fonte", "lycantoons") or "lycantoons"),
+        "slug": str(work.get("slug", "")),
+        "work_name": str(work.get("nome", work.get("slug", "Obra"))),
+        "mode": run_mode,
+        "start": start_value,
+        "end": end,
         "status": "pending",
-        "created_at": _agora(),
-        "updated_at": _agora(),
+        "created_at": _utc_timestamp(),
+        "updated_at": _utc_timestamp(),
         "last_result": None,
     }
     data["tasks"].append(task)
     return task
 
 
-def atualizar_status(data, task_id, status, result=None):
-    if status not in STATUS_VALIDOS:
+def update_status(data, task_id, status, result=None):
+    if status not in VALID_STATUSES:
         raise ValueError("Status de tarefa inválido.")
     for task in data["tasks"]:
         if task.get("id") == task_id:
             task["status"] = status
-            task["updated_at"] = _agora()
+            task["updated_at"] = _utc_timestamp()
             task["last_result"] = result
             return task
     raise KeyError(task_id)
 
 
-def tarefas_pendentes(data):
+def pending_tasks_of(data):
     return [t for t in data["tasks"] if t["status"] in {"pending", "interrupted", "paused_limit"}]
 
 
-def limpar_encerradas(data):
+def clear_finished(data):
     """Tira da fila o que já terminou ou foi cancelado; devolve quantas saíram."""
-    antes = len(data["tasks"])
+    before_state = len(data["tasks"])
     data["tasks"] = [t for t in data["tasks"] if t["status"] not in {"completed", "cancelled"}]
-    return antes - len(data["tasks"])
+    return before_state - len(data["tasks"])

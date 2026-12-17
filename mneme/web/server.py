@@ -30,43 +30,43 @@ from urllib.parse import unquote, urlparse
 
 from mneme.core import layout
 layout.prepare_layout()
-from mneme.core import engine as g
+from mneme.core import engine as core
 from mneme.core import task_queue as q
-from mneme.sources.builtin import illusia as fi
+from mneme.sources.builtin import illusia as illusia
 from mneme.sources.builtin import lycantoons
 from mneme.sources import build_registry
 from mneme.sources.manager import SourceManager
 from mneme.sources.discovery import inspect_source
 from mneme.sources.catalog import group_candidates, normalize_title
 
-SOURCE_REGISTRY = build_registry(g)
-PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_plugins(Path(__file__).resolve().parents[1] / "sources" / "adapters", {"gerenciador": g, "illusia": fi})
+SOURCE_REGISTRY = build_registry(core)
+PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_plugins(Path(__file__).resolve().parents[1] / "sources" / "adapters", {"core": core, "illusia": illusia})
 SOURCE_MANAGER = SourceManager(
-    g.ROOT / "fontes_registry.json", g.ROOT / "backups" / "fontes",
+    core.ROOT / "fontes_registry.json", core.ROOT / "backups" / "fontes",
     builtins=(
         {"id": "lycantoons", "name": "LycanToons", "base_url": lycantoons.SITE, "language": "pt-BR", "adapter_id": "lycantoons", "status": "ready", "capabilities": ["catalog", "chapters", "images", "download", "integrity"]},
-        {"id": "illusia", "name": "Illusia", "base_url": fi.SITE, "language": "pt-BR", "adapter_id": "illusia", "status": "ready", "capabilities": ["catalog", "chapters", "text", "comments", "download", "integrity"]},
+        {"id": "illusia", "name": "Illusia", "base_url": illusia.SITE, "language": "pt-BR", "adapter_id": "illusia", "status": "ready", "capabilities": ["catalog", "chapters", "text", "comments", "download", "integrity"]},
     ),
 )
 BASE = Path(__file__).resolve().parents[2]
 HTML = Path(__file__).resolve().parent / "static" / "index.html"
 LOGO = BASE / "mneme-logo.png"
 FAVICON = BASE / "mneme-favicon.png"
-COVERS = g.ROOT / "covers"
-QUEUE_FILE = Path(getattr(g, "FILA_PATH", BASE / "fila_tarefas.json"))
+COVERS = core.ROOT / "covers"
+QUEUE_FILE = Path(getattr(core, "QUEUE_PATH", BASE / "fila_tarefas.json"))
 TOKEN = secrets.token_urlsafe(24)
 MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
         ".webp": "image/webp", ".avif": "image/avif", ".gif": "image/gif"}
-RE_CAP = re.compile(r"^\d{3}(_\d+)?$")
-RE_IMG = re.compile(r"^\d{4}\.(jpg|jpeg|png|webp|avif|gif)$", re.I)
+CHAPTER_RE = re.compile(r"^\d{3}(_\d+)?$")
+IMAGE_RE = re.compile(r"^\d{4}\.(jpg|jpeg|png|webp|avif|gif)$", re.I)
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
        "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://illusia.com.br https://cdn.lycantoons.com; "
        "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
-OBRAS = []
+WORKS = []
 LOCK = threading.Lock()
-META_FILE = g.ROOT / "mneme_metadados.json"
+META_FILE = core.ROOT / "mneme_metadados.json"
 META_LOCK = threading.Lock()
-READ_FILE = g.ROOT / "mneme_leitura.json"
+READ_FILE = core.ROOT / "mneme_leitura.json"
 READ_LOCK = threading.Lock()
 QUEUE_LOCK = threading.RLock()
 QUEUE_WAKE = threading.Event()
@@ -77,7 +77,7 @@ QUEUE_ENABLED = False
 PRIORITY = []
 RUNNING = None      # tarefa que o worker está executando agora
 PREEMPT_ID = None   # tarefa em lote pausada para dar lugar a um clique
-ESPERANDO = {"pending", "interrupted", "paused_limit"}
+WAITING_STATUSES = {"pending", "interrupted", "paused_limit"}
 
 def _atomic_json(path, data):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,22 +98,22 @@ def _load_reading():
 
 def _save_reading(data): _atomic_json(READ_FILE,data)
 
-def _work_key(obra):
+def _work_key(work):
     # mneme_id é global; IDs/slug das fontes são locais e podem colidir.
-    mneme_id = obra.get("mneme_id")
+    mneme_id = work.get("mneme_id")
     if mneme_id:
         return "work:" + str(mneme_id).strip().casefold()
-    stable = obra.get("id") or obra.get("slug") or obra.get("pasta") or obra.get("nome")
-    source = str(obra.get("fonte") or "lycantoons").strip().casefold()
+    stable = work.get("id") or work.get("slug") or work.get("pasta") or work.get("nome")
+    source = str(work.get("fonte") or "lycantoons").strip().casefold()
     return "work:" + source + ":" + str(stable).strip().casefold()
 
-def _reading_key(obra): return _work_key(obra)
+def _reading_key(work): return _work_key(work)
 
-def _reading_for(obra):
+def _reading_for(work):
     with READ_LOCK:
-        data=_load_reading(); key=_reading_key(obra)
+        data=_load_reading(); key=_reading_key(work)
         if key not in data:
-            legacy=str(obra.get("nome","")).strip().casefold()
+            legacy=str(work.get("nome","")).strip().casefold()
             if legacy in data and isinstance(data[legacy],dict):
                 data[key]=data.pop(legacy); _save_reading(data)
         item=data.get(key,{})
@@ -123,8 +123,8 @@ def _reading_for(obra):
                 "positions":item.get("positions",{}) if isinstance(item.get("positions",{}),dict) else {}}
 
 
-def _meta_key(obra):
-    return _work_key(obra)
+def _meta_key(work):
+    return _work_key(work)
 
 def _load_metadata():
     try:
@@ -136,11 +136,11 @@ def _load_metadata():
 def _save_metadata(data):
     _atomic_json(META_FILE, data)
 
-def _metadata_for(obra):
+def _metadata_for(work):
     with META_LOCK:
-        data=_load_metadata(); key=_meta_key(obra)
+        data=_load_metadata(); key=_meta_key(work)
         if key not in data:
-            legacy=str(obra.get("nome","")).strip().casefold()
+            legacy=str(work.get("nome","")).strip().casefold()
             if legacy in data and isinstance(data[legacy],dict):
                 data[key]=data.pop(legacy); _save_metadata(data)
         return data.get(key,{})
@@ -164,35 +164,35 @@ def _http_json(url, data=None, method="GET", timeout=12):
 
 def _jikan_search(term):
     """MyAnimeList via Jikan (API pública, sem chave; limite de 3 req/s): novels e light novels."""
-    out, vistos = [], set()
-    for i, (tipo, categoria) in enumerate((("novel", "web_novel"), ("lightnovel", "light_novel"))):
+    out, seen_items = [], set()
+    for i, (kind, category) in enumerate((("novel", "web_novel"), ("lightnovel", "light_novel"))):
         if i: time.sleep(0.5)
-        raw = _http_json("https://api.jikan.moe/v4/manga?" + urllib.parse.urlencode({"q": term, "type": tipo, "limit": 6}))
+        raw = _http_json("https://api.jikan.moe/v4/manga?" + urllib.parse.urlencode({"q": term, "type": kind, "limit": 6}))
         for item in raw.get("data") or []:
             mid = item.get("mal_id")
-            if mid in vistos: continue
-            vistos.add(mid)
+            if mid in seen_items: continue
+            seen_items.add(mid)
             jpg = (item.get("images") or {}).get("jpg") or {}
-            desde = (((item.get("published") or {}).get("prop") or {}).get("from") or {}).get("year")
-            nomes = lambda xs: [str(x.get("name")) for x in (xs or []) if x.get("name")]
+            since = (((item.get("published") or {}).get("prop") or {}).get("from") or {}).get("year")
+            name_list = lambda xs: [str(x.get("name")) for x in (xs or []) if x.get("name")]
             out.append({"provider": "MyAnimeList", "provider_id": mid, "title": item.get("title") or "",
                 "title_english": item.get("title_english") or "", "title_native": item.get("title_japanese") or "",
                 "description": _clean_text(item.get("synopsis")),
                 "cover_url": jpg.get("large_image_url") or jpg.get("image_url") or "", "banner_url": "",
-                "genres": nomes(item.get("genres")) + nomes(item.get("themes")), "year": desde,
+                "genres": name_list(item.get("genres")) + name_list(item.get("themes")), "year": since,
                 "chapters": item.get("chapters"), "volumes": item.get("volumes"),
-                "format": item.get("type") or "", "country": "", "author": ", ".join(nomes(item.get("authors"))),
+                "format": item.get("type") or "", "country": "", "author": ", ".join(name_list(item.get("authors"))),
                 "artist": "", "source_url": item.get("url") or "", "status": item.get("status") or "",
-                "content_type": "novel", "category": categoria})
+                "content_type": "novel", "category": category})
     return out
 
 
-def _illusia_meta(obra):
+def _illusia_meta(work):
     """Metadados da página da obra usando a política configurada para a fonte."""
-    adapter = _adapter_for(obra)
+    adapter = _adapter_for(work)
     if adapter.content_kind != "text": raise ValueError("Esta obra não oferece metadados por extração textual.")
     source_config = SOURCE_MANAGER.get(adapter.source_id) or {}
-    m = dict(adapter.obter_metadados(obra, engine=source_config.get("engine", "native"),
+    m = dict(adapter.get_metadata(work, engine=source_config.get("engine", "native"),
                                      fallback_playwright=source_config.get("fallback_playwright", True)))
     m["provider"] = adapter.display_name
     return [m]
@@ -230,7 +230,7 @@ def _anilist_search(term, novels=False):
             **({"content_type": "novel", "category": "light_novel"} if novels else {})})
     return out
 
-def _chapter_languages(chapter, obra=None):
+def _chapter_languages(chapter, work=None):
     raw = chapter.get("idiomas", chapter.get("languages", chapter.get("language",
           chapter.get("lang", chapter.get("idioma", chapter.get("translatedLanguage",
           chapter.get("scanlationLanguage", [])))))))
@@ -250,18 +250,18 @@ def _chapter_languages(chapter, obra=None):
         if value not in result:
             result.append(value)
     if not result:
-        meta = _metadata_for(obra) if obra else {}
-        fallback = meta.get("default_language") or (obra or {}).get("idioma_padrao")
-        if not fallback and obra and "lycantoons.com" in str(obra.get("url", "")):
+        meta = _metadata_for(work) if work else {}
+        fallback = meta.get("default_language") or (work or {}).get("idioma_padrao")
+        if not fallback and work and "lycantoons.com" in str(work.get("url", "")):
             fallback = "pt-BR"
         if fallback:
             result = [fallback]
     return result
 
 
-def _content_type(obra):
-    meta = _metadata_for(obra)
-    value = meta.get("content_type") or obra.get("content_type") or "comics"
+def _content_type(work):
+    meta = _metadata_for(work)
+    value = meta.get("content_type") or work.get("content_type") or "comics"
     return "novel" if str(value).lower() == "novel" else "comics"
 
 
@@ -279,9 +279,9 @@ def _atomic_bytes(path, data):
 
 def _cover_url(i, meta):
     """URL local da capa (com versão para o navegador não reutilizar uma capa antiga)."""
-    nome = Path(str(meta.get("cover_file", ""))).name
-    arq = COVERS / nome if nome else None
-    if arq and arq.is_file(): return f"/capa/{i}?v={int(arq.stat().st_mtime)}"
+    name_value = Path(str(meta.get("cover_file", ""))).name
+    file_path = COVERS / name_value if name_value else None
+    if file_path and file_path.is_file(): return f"/capa/{i}?v={int(file_path.stat().st_mtime)}"
     return None
 
 
@@ -291,7 +291,7 @@ def _with_cover(meta, i):
     return out
 
 
-def _salvar_meta_inicial(obra, meta):
+def _save_initial_metadata(work, meta):
     """Metadados vindos da própria fonte (ex.: Illusia), com a mesma lista de campos do editor manual."""
     allowed = ("provider", "provider_id", "title", "title_english", "title_native", "description", "cover_url",
                "banner_url", "genres", "year", "chapters", "volumes", "format", "country", "author", "artist",
@@ -301,18 +301,18 @@ def _salvar_meta_inicial(obra, meta):
     for k, v in list(clean.items()):
         if isinstance(v, str): clean[k] = v[:12000 if k == "description" else 1000]
     with META_LOCK:
-        data = _load_metadata(); clean = _cache_cover(clean, obra)
-        data[_meta_key(obra)] = clean; _save_metadata(data)
+        data = _load_metadata(); clean = _cache_cover(clean, work)
+        data[_meta_key(work)] = clean; _save_metadata(data)
 
 
-def _cache_cover(meta, obra):
+def _cache_cover(meta, work):
     url = str(meta.get("cover_url") or "")
     try:
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme != "https" or parsed.hostname not in {"s4.anilist.co", "s3.anilist.co", "cdn.myanimelist.net", "illusia.com.br", "www.illusia.com.br"}:
             return meta
         if parsed.hostname.endswith("illusia.com.br"):
-            fi.controlador().ensure_allowed()
+            illusia.controller().ensure_allowed()
         req = urllib.request.Request(url, headers={"User-Agent":"Mneme-Local/1.0"})
         with urllib.request.urlopen(req, timeout=12) as response:
             ct = response.headers.get("Content-Type", "").split(";")[0].lower()
@@ -323,7 +323,7 @@ def _cache_cover(meta, obra):
             return meta
         ext = {"image/jpeg":".jpg", "image/png":".png", "image/webp":".webp"}[ct]
         COVERS.mkdir(parents=True, exist_ok=True)
-        safe = "capa_" + hashlib.sha256(_work_key(obra).encode("utf-8")).hexdigest()[:24]
+        safe = "capa_" + hashlib.sha256(_work_key(work).encode("utf-8")).hexdigest()[:24]
         filename = safe + ext
         _atomic_bytes(COVERS / filename, data)
         meta["cover_file"] = filename
@@ -335,20 +335,20 @@ def _cache_cover(meta, obra):
 class LogBuffer(io.TextIOBase):
     """Captura a saída do download; '\\r' sobrescreve a linha atual (painel)."""
     def __init__(self):
-        self.linhas, self.atual, self._l = [], "", threading.Lock()
+        self.rows, self.current, self._l = [], "", threading.Lock()
 
     def write(self, s):
         with self._l:
             for ch in s:
                 if ch == "\n":
-                    if self.atual.strip():
-                        self.linhas.append(self.atual.rstrip())
-                    self.atual = ""
+                    if self.current.strip():
+                        self.rows.append(self.current.rstrip())
+                    self.current = ""
                 elif ch == "\r":
-                    self.atual = ""
+                    self.current = ""
                 else:
-                    self.atual += ch
-            del self.linhas[:-300]
+                    self.current += ch
+            del self.rows[:-300]
         return len(s)
 
     def flush(self):
@@ -356,45 +356,45 @@ class LogBuffer(io.TextIOBase):
 
     def snapshot(self):
         with self._l:
-            return self.linhas[-60:], self.atual.strip()
+            return self.rows[-60:], self.current.strip()
 
 
 DL = {"rodando": False, "obra": None, "resultado": None, "buf": LogBuffer()}
 
 
-def imagens(pasta):
-    if not pasta.is_dir():
+def image_list(folder_path):
+    if not folder_path.is_dir():
         return []
-    return sorted(f.name for f in pasta.glob("[0-9][0-9][0-9][0-9].*")
+    return sorted(f.name for f in folder_path.glob("[0-9][0-9][0-9][0-9].*")
                   if f.suffix.lower() in MIME and f.stat().st_size > 0)
 
 
-def _capitulos_texto(obra):
-    base,saida=g.raiz_obra(obra),[]; reading=_reading_for(obra); read_numbers={str(x) for x in reading.get("read",[])}
-    for c in g.carregar_caps(obra):
-        n=g.chave(c["numero"]); pasta=base/g.pasta_cap(n); arq=pasta/str(_adapter_for(obra).text_filename or "texto.json")
-        tem=arq.is_file() and arq.stat().st_size>0
-        st="completo" if (tem and (pasta/".ok").exists()) else ("parcial" if tem else "pendente")
-        saida.append({"numero":n,"pasta":pasta.name,"status":st,"baixadas":1 if tem else 0,"esperadas":1,
-          "titulo":c.get("titulo") or "","idiomas":_chapter_languages(c,obra) or ["pt-BR"],"lido":str(n) in read_numbers,
-          "palavras":c.get("palavras") or 0,"tem_comentarios":(pasta/str(_adapter_for(obra).comments_filename or "comentarios.json")).is_file()})
-    return saida
+def _text_chapters(work):
+    base,output_parts=core.work_root(work),[]; reading=_reading_for(work); read_numbers={str(x) for x in reading.get("read",[])}
+    for c in core.load_chapters(work):
+        n=core.number_key(c["numero"]); folder_path=base/core.chapter_folder_name(n); file_path=folder_path/str(_adapter_for(work).text_filename or "texto.json")
+        has_any=file_path.is_file() and file_path.stat().st_size>0
+        st="completo" if (has_any and (folder_path/".ok").exists()) else ("parcial" if has_any else "pendente")
+        output_parts.append({"numero":n,"pasta":folder_path.name,"status":st,"baixadas":1 if has_any else 0,"esperadas":1,
+          "titulo":c.get("titulo") or "","idiomas":_chapter_languages(c,work) or ["pt-BR"],"lido":str(n) in read_numbers,
+          "palavras":c.get("palavras") or 0,"tem_comentarios":(folder_path/str(_adapter_for(work).comments_filename or "comentarios.json")).is_file()})
+    return output_parts
 
 
-def capitulos(obra):
-    if _adapter_for(obra).content_kind == "text": return _capitulos_texto(obra)
-    base,saida=g.raiz_obra(obra),[]; reading=_reading_for(obra); read_numbers={str(x) for x in reading.get("read",[])}
-    for c in g.carregar_caps(obra):
-        n=g.chave(c["numero"]); pasta=base/g.pasta_cap(n); imgs=imagens(pasta)
-        st="completo" if (pasta/".ok").exists() else ("parcial" if imgs else "pendente")
-        saida.append({"numero":n,"pasta":pasta.name,"status":st,"baixadas":len(imgs),
+def chapter_list(work):
+    if _adapter_for(work).content_kind == "text": return _text_chapters(work)
+    base,output_parts=core.work_root(work),[]; reading=_reading_for(work); read_numbers={str(x) for x in reading.get("read",[])}
+    for c in core.load_chapters(work):
+        n=core.number_key(c["numero"]); folder_path=base/core.chapter_folder_name(n); imgs=image_list(folder_path)
+        st="completo" if (folder_path/".ok").exists() else ("parcial" if imgs else "pendente")
+        output_parts.append({"numero":n,"pasta":folder_path.name,"status":st,"baixadas":len(imgs),
           "esperadas":c.get("pageCount"),"titulo":c.get("titulo") or "",
-          "idiomas":_chapter_languages(c,obra) or ["pt-BR"],"lido":str(n) in read_numbers})
-    return saida
+          "idiomas":_chapter_languages(c,work) or ["pt-BR"],"lido":str(n) in read_numbers})
+    return output_parts
 
 
-def _adapter_for(obra):
-    return SOURCE_REGISTRY.for_work(obra)
+def _adapter_for(work):
+    return SOURCE_REGISTRY.for_work(work)
 
 
 def _adapter_for_url(url):
@@ -416,17 +416,17 @@ def _block_info(ctrl):
     except Exception as e: return {"ativo":True,"reason":str(e)}
 
 
-def _mod_fonte(obra):
-    return _adapter_for(obra)
+def _source_adapter(work):
+    return _adapter_for(work)
 
 
-def _controller_for(obra):
-    return _adapter_for(obra).controlador()
+def _controller_for(work):
+    return _adapter_for(work).controller()
 
 
 def _work_for_task(task):
     source_id = task.get("source_id")
-    candidates = [o for o in OBRAS
+    candidates = [o for o in WORKS
         if (str(o.get("id", "")) == str(task.get("work_id", ""))
             or str(o.get("slug", "")) == str(task.get("slug", "")))]
     if source_id:
@@ -437,30 +437,30 @@ def _work_for_task(task):
 
 
 def _task_controller(task):
-    obra = _work_for_task(task)
-    return _controller_for(obra) if obra else g.REQUEST_CONTROLLER
+    work = _work_for_task(task)
+    return _controller_for(work) if work else core.REQUEST_CONTROLLER
 
 
-def _baixar(obra, intervalo):
+def _run_download(work, interval):
     """Encaminha o download ao adaptador registrado para a fonte da obra."""
-    adapter = _adapter_for(obra)
+    adapter = _adapter_for(work)
     config = SOURCE_MANAGER.get(adapter.source_id)
     if config is not None and not config.get("enabled", True):
         raise ValueError(f"A fonte {config.get('name') or adapter.display_name} está desativada; reative-a para baixar.")
-    return adapter.baixar(obra, intervalo, engine=(config or {}).get("engine", "native"),
+    return adapter.download(work, interval, engine=(config or {}).get("engine", "native"),
                           fallback_playwright=(config or {}).get("fallback_playwright", True))
 
 
-def estado():
+def state_snapshot():
     # Resumo leve: não varre todas as imagens a cada atualização do painel.
-    obras=[]
-    for i,o in enumerate(OBRAS):
+    works=[]
+    for i,o in enumerate(WORKS):
         try:
-            caps=g.carregar_caps(o); rd=_reading_for(o); meta=dict(_metadata_for(o)); ctype=_content_type(o); novel=_adapter_for(o).content_kind == "text"
-            root=g.raiz_obra(o); numbers=[str(g.chave(c["numero"])) for c in caps]
+            caps=core.load_chapters(o); rd=_reading_for(o); meta=dict(_metadata_for(o)); ctype=_content_type(o); novel=_adapter_for(o).content_kind == "text"
+            root=core.work_root(o); numbers=[str(core.number_key(c["numero"])) for c in caps]
             complete=0; available=0; languages=set()
             for cap in caps:
-                number=str(g.chave(cap["numero"])); folder=root/g.pasta_cap(number)
+                number=str(core.number_key(cap["numero"])); folder=root/core.chapter_folder_name(number)
                 if novel:
                     has_text=(folder/str(_adapter_for(o).text_filename or "texto.json")).is_file()
                     if has_text: available+=1
@@ -469,43 +469,43 @@ def estado():
                 elif folder.is_dir() and next(folder.glob("[0-9][0-9][0-9][0-9].*"),None): available+=1
                 languages.update(_chapter_languages(cap,o))
             read_set={str(x) for x in rd.get("read",[])} & set(numbers)
-            read_available=read_set & {str(g.chave(c["numero"])) for c in caps
-                                       if (root/g.pasta_cap(g.chave(c["numero"]))).is_dir()}
+            read_available=read_set & {str(core.number_key(c["numero"])) for c in caps
+                                       if (root/core.chapter_folder_name(core.number_key(c["numero"]))).is_dir()}
             meta["category_label"]=_category_label(meta,ctype)
             u=_cover_url(i,meta)
             if u: meta["cover_local"]=u
-            obras.append({"i":i,"id":str(o.get("id","")),"slug":o.get("slug"),"nome":o["nome"],
+            works.append({"i":i,"id":str(o.get("id","")),"slug":o.get("slug"),"nome":o["nome"],
               "total":len(caps),"ok":complete,"local":available,"lidos":len(read_set),"nao_lidos":max(0,available-len(read_available)),
               "disponiveis":available,"read_pct":round(100*len(read_available)/max(1,available)),
               "last_opened":rd.get("last_opened"),"last_read":rd.get("last_read"),"languages":sorted(languages),
               "content_type":ctype,"metadata":meta,"fonte":_adapter_for(o).source_id,"fonte_nome":_adapter_for(o).display_name,"baixar_comentarios":bool(o.get("baixar_comentarios"))})
         except Exception as e:
-            obras.append({"i":i,"id":str(o.get("id","")),"nome":o.get("nome","?"),"total":0,"ok":0,
+            works.append({"i":i,"id":str(o.get("id","")),"nome":o.get("nome","?"),"total":0,"ok":0,
                           "erro":str(e),"content_type":_content_type(o),"metadata":_metadata_for(o)})
-    try: orc=g.DAILY_BUDGET.snapshot()
-    except Exception as e: orc={"erro":str(e)}
+    try: budget_info=core.DAILY_BUDGET.snapshot()
+    except Exception as e: budget_info={"erro":str(e)}
     try:
-        b=g.REQUEST_CONTROLLER.block_state() or {}
-        bloq={"ativo":b.get("blocked") is True,**{k:b.get(k) for k in ("http_status","blocked_at_utc","reason")}}
-    except Exception as e: bloq={"ativo":True,"reason":str(e)}
-    fontes={}
+        b=core.REQUEST_CONTROLLER.block_state() or {}
+        block_info={"ativo":b.get("blocked") is True,**{k:b.get(k) for k in ("http_status","blocked_at_utc","reason")}}
+    except Exception as e: block_info={"ativo":True,"reason":str(e)}
+    sources={}
     for adapter in SOURCE_REGISTRY.all():
-        if not any(_adapter_for(o).source_id == adapter.source_id for o in OBRAS):
+        if not any(_adapter_for(o).source_id == adapter.source_id for o in WORKS):
             continue
         try:
-            fontes[adapter.source_id] = {"nome": adapter.display_name,
-                "orcamento": adapter.orcamento().snapshot(),
-                "bloqueio": _block_info(adapter.controlador())}
+            sources[adapter.source_id] = {"nome": adapter.display_name,
+                "orcamento": adapter.budget().snapshot(),
+                "bloqueio": _block_info(adapter.controller())}
         except Exception as e:
-            fontes[adapter.source_id] = {"nome": adapter.display_name, "erro": str(e),
+            sources[adapter.source_id] = {"nome": adapter.display_name, "erro": str(e),
                 "bloqueio": {"ativo": True, "reason": str(e)}}
-    return {"obras":obras,"orcamento":orc,"bloqueio":bloq,"rodando":DL["rodando"],"fila_ativa":_queue_active(),"fontes":fontes}
+    return {"obras":works,"orcamento":budget_info,"bloqueio":block_info,"rodando":DL["rodando"],"fila_ativa":_queue_active(),"fontes":sources}
 
 
-def _worker(obra, intervalo):
+def _worker(work, interval):
     try:
         with contextlib.redirect_stdout(DL["buf"]):
-            DL["resultado"] = _baixar(obra, intervalo)
+            DL["resultado"] = _run_download(work, interval)
     except Exception as e:
         DL["resultado"] = {"status": "failed", "reason": f"{type(e).__name__}: {e}"}
     finally:
@@ -514,32 +514,32 @@ def _worker(obra, intervalo):
 
 
 def _queue_data():
-    with QUEUE_LOCK: return q.carregar_fila(QUEUE_FILE,recuperar=False)
+    with QUEUE_LOCK: return q.load_queue(QUEUE_FILE,recover=False)
 
 def _queue_active():
     return QUEUE_ENABLED or bool(PRIORITY)
 
 def _next_task(data):
     """Primeiro os capítulos clicados (na ordem); depois a fila, se iniciada."""
-    pendentes = q.tarefas_pendentes(data)
-    por_id = {t["id"]: t for t in pendentes}
+    pending_list = q.pending_tasks_of(data)
+    tasks_by_id = {t["id"]: t for t in pending_list}
     while PRIORITY:
         tid = PRIORITY.pop(0)
-        if tid in por_id:
-            return {**por_id[tid], "clicado": True}
+        if tid in tasks_by_id:
+            return {**tasks_by_id[tid], "clicado": True}
     if QUEUE_ENABLED:
-        if pendentes:
-            return pendentes[0]
+        if pending_list:
+            return pending_list[0]
         globals()["QUEUE_ENABLED"] = False
     return None
 
 def _preempt(task_id):
     """Pede o cancelamento cooperativo até o download em lote parar."""
-    def insistir():
+    def keep_preempting():
         while PREEMPT_ID == task_id and RUNNING and RUNNING.get("id") == task_id:
-            g.CANCEL_DOWNLOAD.set()   # o adaptador limpa o sinal ao começar
+            core.CANCEL_DOWNLOAD.set()   # o adaptador limpa o sinal ao começar
             time.sleep(0.2)
-    threading.Thread(target=insistir, daemon=True).start()
+    threading.Thread(target=keep_preempting, daemon=True).start()
 
 def _queue_worker():
     global RUNNING, PREEMPT_ID, QUEUE_ENABLED
@@ -547,29 +547,29 @@ def _queue_worker():
         task=None
         try:
             with QUEUE_LOCK:
-                data=q.carregar_fila(QUEUE_FILE,recuperar=False)
+                data=q.load_queue(QUEUE_FILE,recover=False)
                 if not DL["rodando"]:
                     task=_next_task(data)
                     if task:
-                        q.atualizar_status(data,task["id"],"running"); q.salvar_fila(QUEUE_FILE,data); RUNNING=task
+                        q.update_status(data,task["id"],"running"); q.save_queue(QUEUE_FILE,data); RUNNING=task
             if task:
-                obra=_work_for_task(task)
-                if not obra: result={"status":"failed","reason":"obra_not_found"}
+                work=_work_for_task(task)
+                if not work: result={"status":"failed","reason":"obra_not_found"}
                 else:
-                    intervalo=(task["start"],task["end"]) if task.get("mode")=="intervalo" else None
-                    DL.update(rodando=True,obra=obra["nome"],resultado=None,buf=LogBuffer())
+                    interval=(task["start"],task["end"]) if task.get("mode")=="intervalo" else None
+                    DL.update(rodando=True,obra=work["nome"],resultado=None,buf=LogBuffer())
                     try:
-                        with contextlib.redirect_stdout(DL["buf"]): result=_baixar(obra,intervalo)
+                        with contextlib.redirect_stdout(DL["buf"]): result=_run_download(work,interval)
                     except Exception as exc: result={"status":"failed","reason":f"{type(exc).__name__}: {exc}"}
                     finally: DL["resultado"]=result; DL["rodando"]=False
                 status=(result or {}).get("status","failed")
                 mapped=status if status in {"completed","failed","paused_limit","cancelled"} else ("interrupted" if status=="blocked" else "failed")
                 with QUEUE_LOCK:
-                    pausada = PREEMPT_ID == task["id"] and mapped == "cancelled"
-                    if pausada: mapped="pending"; result=None
+                    is_paused = PREEMPT_ID == task["id"] and mapped == "cancelled"
+                    if is_paused: mapped="pending"; result=None
                     PREEMPT_ID=None; RUNNING=None
-                    data=q.carregar_fila(QUEUE_FILE,recuperar=False); q.atualizar_status(data,task["id"],mapped,result)
-                    q.limpar_encerradas(data); q.salvar_fila(QUEUE_FILE,data)
+                    data=q.load_queue(QUEUE_FILE,recover=False); q.update_status(data,task["id"],mapped,result)
+                    q.clear_finished(data); q.save_queue(QUEUE_FILE,data)
                     if mapped in {"paused_limit","interrupted","cancelled"}:
                         QUEUE_ENABLED=False; PRIORITY.clear()
             else:
@@ -580,104 +580,104 @@ def _queue_worker():
             try:
                 if task:
                     with QUEUE_LOCK:
-                        data=q.carregar_fila(QUEUE_FILE,recuperar=False); q.atualizar_status(data,task["id"],"failed",DL["resultado"]); q.salvar_fila(QUEUE_FILE,data)
+                        data=q.load_queue(QUEUE_FILE,recover=False); q.update_status(data,task["id"],"failed",DL["resultado"]); q.save_queue(QUEUE_FILE,data)
             except Exception: pass
             QUEUE_WAKE.wait(2); QUEUE_WAKE.clear()
 
-def _download_now(corpo):
+def _download_now(body):
     """Baixa um capítulo já, sem exigir "Iniciar fila"."""
     global PREEMPT_ID
     try:
-        obra=H._obra(corpo.get("obra")); numero=str(g.chave(corpo.get("numero")))
-        if numero not in {str(g.chave(c["numero"])) for c in g.carregar_caps(obra)}:
+        work=H._work(body.get("obra")); chapter_num=str(core.number_key(body.get("numero")))
+        if chapter_num not in {str(core.number_key(c["numero"])) for c in core.load_chapters(work)}:
             raise ValueError("Capítulo não encontrado nesta obra.")
-        _controller_for(obra).ensure_allowed()
-    except g.PersistentBlockError as e: return 409,{"erro":str(e)}
+        _controller_for(work).ensure_allowed()
+    except core.PersistentBlockError as e: return 409,{"erro":str(e)}
     except (ValueError,TypeError,IndexError,KeyError,LookupError,RuntimeError) as e: return 400,{"erro":str(e)}
     with QUEUE_LOCK:
-        data=q.carregar_fila(QUEUE_FILE,recuperar=False); tasks=data["tasks"]
-        task=next((t for t in tasks if _mesma_obra(t,obra) and t.get("mode")=="intervalo"
-                   and str(g.chave(t["start"]))==numero and str(g.chave(t["end"]))==numero), None)
+        data=q.load_queue(QUEUE_FILE,recover=False); tasks=data["tasks"]
+        task=next((t for t in tasks if _is_same_work(t,work) and t.get("mode")=="intervalo"
+                   and str(core.number_key(t["start"]))==chapter_num and str(core.number_key(t["end"]))==chapter_num), None)
         if task and (task["status"]=="running" or task["id"] in PRIORITY):
             return 200,{"ok":True,"repetido":True}
         if task: tasks.remove(task); task.update(status="pending",last_result=None); tasks.append(task)
-        else: task=q.adicionar_tarefa(data,obra,"intervalo",numero,numero)
+        else: task=q.add_task(data,work,"intervalo",chapter_num,chapter_num)
         # Na lista, fica logo após o que está rodando e os cliques anteriores.
         tasks.remove(task)
-        frente=set(PRIORITY) | ({RUNNING["id"]} if RUNNING else set())
-        pos=max((i+1 for i,t in enumerate(tasks) if t["id"] in frente), default=0)
-        tasks.insert(pos,task); q.salvar_fila(QUEUE_FILE,data)
+        front=set(PRIORITY) | ({RUNNING["id"]} if RUNNING else set())
+        pos=max((i+1 for i,t in enumerate(tasks) if t["id"] in front), default=0)
+        tasks.insert(pos,task); q.save_queue(QUEUE_FILE,data)
         PRIORITY.append(task["id"])
-        na_frente=len(PRIORITY)-1
+        ahead_count=len(PRIORITY)-1
         if RUNNING and RUNNING.get("clicado"):
-            na_frente+=1                      # outro clique: respeita a ordem
+            ahead_count+=1                      # outro clique: respeita a ordem
         elif RUNNING and PREEMPT_ID!=RUNNING["id"]:
             PREEMPT_ID=RUNNING["id"]; _preempt(PREEMPT_ID)   # lote cede a vez
     _ensure_queue_worker(); QUEUE_WAKE.set()
-    return 200,{"ok":True,"na_frente":na_frente}
+    return 200,{"ok":True,"na_frente":ahead_count}
 
-def _mesma_obra(task, obra):
-    if str(task.get("source_id") or "lycantoons") != str(obra.get("fonte") or "lycantoons"): return False
-    return any(str(obra.get(k) or "") and str(task.get(t) or "")==str(obra.get(k)) for t,k in (("work_id","id"),("slug","slug")))
+def _is_same_work(task, work):
+    if str(task.get("source_id") or "lycantoons") != str(work.get("fonte") or "lycantoons"): return False
+    return any(str(work.get(k) or "") and str(task.get(t) or "")==str(work.get(k)) for t,k in (("work_id","id"),("slug","slug")))
 
-def _cobre(task, numero=None):
-    if numero is None or task.get("mode")!="intervalo": return True
-    return float(task["start"]) <= float(numero) <= float(task["end"])
+def _covers(task, chapter_num=None):
+    if chapter_num is None or task.get("mode")!="intervalo": return True
+    return float(task["start"]) <= float(chapter_num) <= float(task["end"])
 
-def _delete_chapter(corpo):
+def _delete_chapter(body):
     """Apaga os arquivos locais de um capítulo. A marca de lido é mantida."""
     try:
-        obra=H._obra(corpo.get("obra")); numero=str(g.chave(corpo.get("numero")))
-        cap=next((c for c in g.carregar_caps(obra) if str(g.chave(c["numero"]))==numero), None)
+        work=H._work(body.get("obra")); chapter_num=str(core.number_key(body.get("numero")))
+        cap=next((c for c in core.load_chapters(work) if str(core.number_key(c["numero"]))==chapter_num), None)
         if cap is None: raise ValueError("Capítulo não encontrado nesta obra.")
         with QUEUE_LOCK:
-            if RUNNING and _mesma_obra(RUNNING,obra) and _cobre(RUNNING,numero):
+            if RUNNING and _is_same_work(RUNNING,work) and _covers(RUNNING,chapter_num):
                 return 409,{"erro":"Este capítulo está sendo baixado. Cancele o download ou aguarde terminar."}
-            raiz=g.raiz_obra(obra); pasta=raiz/g.pasta_cap(numero)
-            if pasta.is_dir(): shutil.rmtree(pasta)
-            cache=raiz/"api_cache"/f"{Path(str(cap.get('id',''))).name}.json"
+            root_dir=core.work_root(work); folder_path=root_dir/core.chapter_folder_name(chapter_num)
+            if folder_path.is_dir(): shutil.rmtree(folder_path)
+            cache=root_dir/"api_cache"/f"{Path(str(cap.get('id',''))).name}.json"
             if cache.is_file(): cache.unlink()
-            data=q.carregar_fila(QUEUE_FILE,recuperar=False)
-            data["tasks"]=[t for t in data["tasks"] if not (_mesma_obra(t,obra) and t.get("mode")=="intervalo"
-                           and str(g.chave(t["start"]))==numero==str(g.chave(t["end"])))]
-            q.salvar_fila(QUEUE_FILE,data)
+            data=q.load_queue(QUEUE_FILE,recover=False)
+            data["tasks"]=[t for t in data["tasks"] if not (_is_same_work(t,work) and t.get("mode")=="intervalo"
+                           and str(core.number_key(t["start"]))==chapter_num==str(core.number_key(t["end"])))]
+            q.save_queue(QUEUE_FILE,data)
         with READ_LOCK:
-            lidos=_load_reading(); item=lidos.get(_reading_key(obra))
-            if isinstance(item,dict) and item.get("positions",{}).pop(numero,None) is not None: _save_reading(lidos)
+            read_items=_load_reading(); item=read_items.get(_reading_key(work))
+            if isinstance(item,dict) and item.get("positions",{}).pop(chapter_num,None) is not None: _save_reading(read_items)
         return 200,{"ok":True}
     except (ValueError,TypeError,IndexError,KeyError,LookupError,RuntimeError,OSError) as e: return 400,{"erro":str(e)}
 
-def _delete_work(corpo):
+def _delete_work(body):
     """Exclusão completa: arquivos, capa, metadados, leitura, fila e catálogo."""
     try:
-        obra=H._obra(corpo.get("obra"))
-        if corpo.get("confirmacao")!=obra.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
+        work=H._work(body.get("obra"))
+        if body.get("confirmacao")!=work.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
         with QUEUE_LOCK:
-            if RUNNING and _mesma_obra(RUNNING,obra):
+            if RUNNING and _is_same_work(RUNNING,work):
                 return 409,{"erro":"Há um download desta obra em andamento. Cancele-o antes de apagar."}
             # Só apaga uma subpasta direta de data/obras que não pertença a outra obra.
-            nome=str(obra.get("pasta") or "").strip(); pasta=g.raiz_obra(obra)
-            if not nome or pasta.resolve().parent != g.WORKS_ROOT.resolve():
+            name_value=str(work.get("pasta") or "").strip(); folder_path=core.work_root(work)
+            if not name_value or folder_path.resolve().parent != core.WORKS_ROOT.resolve():
                 raise ValueError("Pasta da obra fora do local esperado; nada foi apagado.")
-            if any(o is not obra and str(o.get("pasta","")).casefold()==nome.casefold() for o in OBRAS):
+            if any(o is not work and str(o.get("pasta","")).casefold()==name_value.casefold() for o in WORKS):
                 raise ValueError("Outra obra usa a mesma pasta; nada foi apagado.")
-            if pasta.is_dir(): shutil.rmtree(pasta)
-            data=q.carregar_fila(QUEUE_FILE,recuperar=False)
-            data["tasks"]=[t for t in data["tasks"] if not _mesma_obra(t,obra)]; q.salvar_fila(QUEUE_FILE,data)
-        legado=str(obra.get("nome","")).strip().casefold()
+            if folder_path.is_dir(): shutil.rmtree(folder_path)
+            data=q.load_queue(QUEUE_FILE,recover=False)
+            data["tasks"]=[t for t in data["tasks"] if not _is_same_work(t,work)]; q.save_queue(QUEUE_FILE,data)
+        legacy_key=str(work.get("nome","")).strip().casefold()
         with META_LOCK:
             metas=_load_metadata()
-            base="capa_"+hashlib.sha256(_work_key(obra).encode("utf-8")).hexdigest()[:24]
-            capas={COVERS/(base+ext) for ext in (".jpg",".png",".webp")}
-            for chave in (_meta_key(obra),legado):
-                item=metas.pop(chave,None)
-                if isinstance(item,dict) and item.get("cover_file"): capas.add(COVERS/Path(str(item["cover_file"])).name)
+            base="capa_"+hashlib.sha256(_work_key(work).encode("utf-8")).hexdigest()[:24]
+            cover_images={COVERS/(base+ext) for ext in (".jpg",".png",".webp")}
+            for meta_key in (_meta_key(work),legacy_key):
+                item=metas.pop(meta_key,None)
+                if isinstance(item,dict) and item.get("cover_file"): cover_images.add(COVERS/Path(str(item["cover_file"])).name)
             _save_metadata(metas)
-        for capa in capas:
-            if capa.is_file(): capa.unlink()
+        for cover_image in cover_images:
+            if cover_image.is_file(): cover_image.unlink()
         with READ_LOCK:
-            lidos=_load_reading(); lidos.pop(_reading_key(obra),None); lidos.pop(legado,None); _save_reading(lidos)
-        OBRAS.remove(obra); g.salvar_catalogo(OBRAS)
+            read_items=_load_reading(); read_items.pop(_reading_key(work),None); read_items.pop(legacy_key,None); _save_reading(read_items)
+        WORKS.remove(work); core.save_catalog(WORKS)
         return 200,{"ok":True}
     except (ValueError,TypeError,IndexError,KeyError,LookupError,OSError) as e: return 400,{"erro":str(e)}
 
@@ -686,103 +686,103 @@ def _ensure_queue_worker():
     if QUEUE_THREAD is None or not QUEUE_THREAD.is_alive():
         QUEUE_THREAD=threading.Thread(target=_queue_worker,daemon=True,name="mneme-queue"); QUEUE_THREAD.start()
 
-def _add_queue_task(corpo):
+def _add_queue_task(body):
     try:
-        idx=int(corpo.get("obra")); obra=OBRAS[idx]; ini,fim=corpo.get("inicio"),corpo.get("fim")
-        if ini in (None,"") and fim in (None,""): mode="obra_inteira"
+        idx=int(body.get("obra")); work=WORKS[idx]; start_number,end=body.get("inicio"),body.get("fim")
+        if start_number in (None,"") and end in (None,""): mode="obra_inteira"
         else:
-            if ini in (None,"") or fim in (None,""): raise ValueError("Informe capítulo inicial e final.")
-            if float(ini)>float(fim): raise ValueError("O capítulo inicial deve ser menor ou igual ao final.")
+            if start_number in (None,"") or end in (None,""): raise ValueError("Informe capítulo inicial e final.")
+            if float(start_number)>float(end): raise ValueError("O capítulo inicial deve ser menor ou igual ao final.")
             mode="intervalo"
         with QUEUE_LOCK:
-            data=q.carregar_fila(QUEUE_FILE,recuperar=False); task=q.adicionar_tarefa(data,obra,mode,ini,fim); q.salvar_fila(QUEUE_FILE,data)
+            data=q.load_queue(QUEUE_FILE,recover=False); task=q.add_task(data,work,mode,start_number,end); q.save_queue(QUEUE_FILE,data)
         return 200,{"ok":True,"task":task}
     except (ValueError,TypeError,IndexError,KeyError) as e: return 400,{"erro":str(e)}
 
-def _relatorio_erro_adicao(exc, url):
+def _add_error_report(exc, url):
     """Traduz a falha ao adicionar uma obra e registra o mesmo relatório no log."""
-    diag = dict(getattr(exc, "diagnostico", {}))
-    texto = f"{type(exc).__name__}: {exc}"
-    low = texto.casefold()
+    diag = dict(getattr(exc, "diagnostics", {}))
+    text = f"{type(exc).__name__}: {exc}"
+    low = text.casefold()
     if diag.get("indicador"):
-        causa = (f"A página carregada contém o termo \"{diag['indicador']}\". O Μνήμη procura esse termo no HTML inteiro, "
+        cause = (f"A página carregada contém o termo \"{diag['indicador']}\". O Μνήμη procura esse termo no HTML inteiro, "
                  "então pode ser um alarme falso se a obra apareceu normalmente na janela.")
-        sugestoes = ["Abra o endereço no seu navegador e veja se aparece alguma verificação.",
+        suggestions = ["Abra o endereço no seu navegador e veja se aparece alguma verificação.",
                      "Se aparecer, a recusa é real: espere e tente mais tarde.",
                      "Se a página abrir normal, envie este relatório para revisar a detecção."]
     elif "já está cadastrada" in low:
-        causa, sugestoes = "A obra já existe no catálogo.", ["Procure por ela em Minha biblioteca."]
+        cause, suggestions = "A obra já existe no catálogo.", ["Procure por ela em Minha biblioteca."]
     elif any(t in low for t in ("http 403", "http 429", "http 503", "blockederror", "blockerror")):
-        causa = "A fonte recusou o acesso."
-        sugestoes = ["Veja em Downloads se há um bloqueio ativo e o prazo.", "Tente novamente mais tarde."]
+        cause = "A fonte recusou o acesso."
+        suggestions = ["Veja em Downloads se há um bloqueio ativo e o prazo.", "Tente novamente mais tarde."]
     elif "idade" in low:
-        causa, sugestoes = "A fonte pede confirmação de idade, que o Μνήμη não preenche.", ["Confira a página no seu navegador."]
+        cause, suggestions = "A fonte pede confirmação de idade, que o Μνήμη não preenche.", ["Confira a página no seu navegador."]
     elif "playwright" in low or "executable" in low:
-        causa = "O navegador de apoio (Playwright com Edge) não pôde ser usado."
-        sugestoes = ["Confira se o Edge está instalado.", "Rode: pip install -r requirements.txt"]
+        cause = "O navegador de apoio (Playwright com Edge) não pôde ser usado."
+        suggestions = ["Confira se o Edge está instalado.", "Rode: pip install -r requirements.txt"]
     elif "connection" in low or "timeout" in low:
-        causa, sugestoes = "Falha de rede ao consultar a fonte.", ["Confira a internet e se o site abre.", "Tente novamente."]
+        cause, suggestions = "Falha de rede ao consultar a fonte.", ["Confira a internet e se o site abre.", "Tente novamente."]
     else:
-        causa = "Falha não reconhecida ao ler a obra."
-        sugestoes = ["Confira se o link é da página da obra.", "Envie este relatório para análise."]
-    detalhe = {"erro": texto, "url": diag.get("url") or url, "causa": causa, "sugestoes": sugestoes,
-               "erro_nativo": getattr(exc, "erro_nativo", None), "http_status": diag.get("http_status"),
+        cause = "Falha não reconhecida ao ler a obra."
+        suggestions = ["Confira se o link é da página da obra.", "Envie este relatório para análise."]
+    detail_info = {"erro": text, "url": diag.get("url") or url, "causa": cause, "sugestoes": suggestions,
+               "erro_nativo": getattr(exc, "native_error", None), "http_status": diag.get("http_status"),
                "indicador": diag.get("indicador"), "trecho": diag.get("trecho"),
-               "log": str(Path(g.ROOT) / g.CONFIG["logging"]["directory"] / "mneme.log")}
-    g.log_event("error", "work_add_failed", "Falha ao adicionar obra: " + json.dumps(detalhe, ensure_ascii=False),
+               "log": str(Path(core.ROOT) / core.CONFIG["logging"]["directory"] / "mneme.log")}
+    core.log_event("error", "work_add_failed", "Falha ao adicionar obra: " + json.dumps(detail_info, ensure_ascii=False),
                 error_type=type(exc).__name__, operation="adicionar_obra")
-    return detalhe
+    return detail_info
 
 def _map_from_url(link):
     adapter = _adapter_for_url(link)
     source_config = SOURCE_MANAGER.get(adapter.source_id) or {}
-    info = adapter.obter_mapa(link, engine=source_config.get("engine", "native"),
+    info = adapter.get_map(link, engine=source_config.get("engine", "native"),
                               fallback_playwright=source_config.get("fallback_playwright", True))
     info["fonte"] = adapter.source_id
     return info
 
-def _refresh_map(obra):
-    info=_map_from_url(obra["url"])
-    if str(obra.get("id","")) and not str(obra.get("id","")).startswith("local:") and str(info["id"])!=str(obra["id"]):
+def _refresh_map(work):
+    info=_map_from_url(work["url"])
+    if str(work.get("id","")) and not str(work.get("id","")).startswith("local:") and str(info["id"])!=str(work["id"]):
         raise RuntimeError("O ID retornado não corresponde à obra cadastrada. Atualização cancelada.")
-    info["pasta"]=obra["pasta"]; info["diretorio"]=str(g.raiz_obra(obra)); g.salvar_mapa(info)
-    obra.update({"id":info["id"],"nome":info["nome"],"url":info["url"],"fonte":info.get("fonte", obra.get("fonte", "lycantoons"))}); g.salvar_catalogo(OBRAS)
+    info["pasta"]=work["pasta"]; info["diretorio"]=str(core.work_root(work)); core.save_map(info)
+    work.update({"id":info["id"],"nome":info["nome"],"url":info["url"],"fonte":info.get("fonte", work.get("fonte", "lycantoons"))}); core.save_catalog(WORKS)
     return {"ok":True,"capitulos":len(info["capitulos"]),"aviso":info.get("aviso")}
 
-def iniciar(corpo):
+def start_server(body):
     with LOCK:
         if DL["rodando"]:
             return 409, {"erro": "Já existe um download em andamento."}
         try:
-            idx = int(corpo["obra"])
+            idx = int(body["obra"])
             if idx < 0:
                 raise IndexError
-            obra = OBRAS[idx]
+            work = WORKS[idx]
         except (KeyError, ValueError, IndexError, TypeError):
             return 400, {"erro": "Obra inválida."}
-        intervalo = None
-        if corpo.get("inicio") not in (None, "") or corpo.get("fim") not in (None, ""):
+        interval = None
+        if body.get("inicio") not in (None, "") or body.get("fim") not in (None, ""):
             try:
-                ini, fim = float(corpo["inicio"]), float(corpo["fim"])
+                start_number, end = float(body["inicio"]), float(body["fim"])
             except (KeyError, ValueError, TypeError):
                 return 400, {"erro": "Informe capítulo inicial e final válidos."}
-            if ini > fim:
+            if start_number > end:
                 return 400, {"erro": "O capítulo inicial deve ser menor ou igual ao final."}
-            intervalo = (str(ini), str(fim))
+            interval = (str(start_number), str(end))
         try:
-            _controller_for(obra).ensure_allowed()
-        except g.PersistentBlockError as e:
+            _controller_for(work).ensure_allowed()
+        except core.PersistentBlockError as e:
             return 409, {"erro": str(e)}
-        DL.update(rodando=True, obra=obra["nome"], resultado=None, buf=LogBuffer())
-        threading.Thread(target=_worker, args=(obra, intervalo), daemon=True).start()
+        DL.update(rodando=True, obra=work["nome"], resultado=None, buf=LogBuffer())
+        threading.Thread(target=_worker, args=(work, interval), daemon=True).start()
     return 200, {"ok": True}
 
 
-def liberar(corpo):
-    if corpo.get("confirmacao") != "LIBERAR":
+def unblock(body):
+    if body.get("confirmacao") != "LIBERAR":
         return 400, {"erro": "Digite exatamente LIBERAR para registrar a liberação."}
     try:
-        _adapter_by_id(str(corpo.get("fonte") or "lycantoons")).controlador().clear_block(
+        _adapter_by_id(str(body.get("fonte") or "lycantoons")).controller().clear_block(
             "Liberação manual confirmada pelo operador após o prazo e verificação externa (interface web)")
     except Exception as e:
         return 500, {"erro": str(e)}
@@ -799,7 +799,7 @@ def _search_unified_catalog(query, source_filter="all"):
     if source_filter != "all" and source_filter not in configs:
         raise ValueError("Filtro de fonte desconhecido.")
     local = []
-    for idx, work in enumerate(OBRAS):
+    for idx, work in enumerate(WORKS):
         meta = _metadata_for(work)
         names = [work.get("nome", ""), meta.get("title", ""), meta.get("title_english", ""), meta.get("title_native", "")]
         work_source = str(work.get("fonte") or "lycantoons").casefold()
@@ -822,7 +822,7 @@ def _search_unified_catalog(query, source_filter="all"):
         selected.append((adapter, config))
 
     def search_one(adapter, config):
-        results = adapter.pesquisar_catalogo(term, engine=config.get("engine", "native"),
+        results = adapter.search_catalog(term, engine=config.get("engine", "native"),
                                              fallback_playwright=config.get("fallback_playwright", True))
         clean = [{**item, "language": item.get("language") or config.get("language"),
                   "content_type": item.get("content_type") or "unknown"} for item in results]
@@ -871,17 +871,17 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, dados, tipo, cache="no-store"):
+    def _send(self, code, data, kind, cache="no-store"):
         self.send_response(code)
-        self.send_header("Content-Type", tipo)
-        self.send_header("Content-Length", str(len(dados)))
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        if tipo.startswith("text/html"):
+        if kind.startswith("text/html"):
             self.send_header("Content-Security-Policy", CSP)
         self.end_headers()
-        self.wfile.write(dados)
+        self.wfile.write(data)
 
     def _json(self, code, obj):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -890,11 +890,11 @@ class H(BaseHTTPRequestHandler):
         return self.headers.get("Host", "") in self.server.hosts
 
     @staticmethod
-    def _obra(raw):
+    def _work(raw):
         idx = int(raw)
         if idx < 0:
             raise LookupError("Obra inválida.")
-        return OBRAS[idx]
+        return WORKS[idx]
 
     def do_GET(self):
         if not self._host_ok():
@@ -903,54 +903,54 @@ class H(BaseHTTPRequestHandler):
         try:
             if parsed.path=="/api/leitura/posicao":
                 from urllib.parse import parse_qs
-                qs=parse_qs(parsed.query); idx=int(qs.get("obra",["-1"])[0]); obra=self._obra(str(idx))
-                numero=str(qs.get("numero",[""])[0]); return self._json(200,_reading_for(obra).get("positions",{}).get(numero,{}))
+                qs=parse_qs(parsed.query); idx=int(qs.get("obra",["-1"])[0]); work=self._work(str(idx))
+                chapter_num=str(qs.get("numero",[""])[0]); return self._json(200,_reading_for(work).get("positions",{}).get(chapter_num,{}))
             if p==["logo.png"] and LOGO.is_file(): return self._send(200,LOGO.read_bytes(),"image/png","public, max-age=86400")
             if p==["favicon.png"] and FAVICON.is_file(): return self._send(200,FAVICON.read_bytes(),"image/png","public, max-age=86400")
             if p==["api","fila"]:
                 data=_queue_data()
-                return self._json(200,{**data,"tasks":[t for t in data["tasks"] if t["status"] in ESPERANDO|{"failed"}]})
+                return self._json(200,{**data,"tasks":[t for t in data["tasks"] if t["status"] in WAITING_STATUSES|{"failed"}]})
             if len(p)==2 and p[0]=="capa":
-                idx=int(p[1]); obra=self._obra(str(idx)); filename=Path(str(_metadata_for(obra).get("cover_file",""))).name
-                arq=COVERS/filename if filename else None
-                if arq and arq.is_file(): return self._send(200,arq.read_bytes(),MIME.get(arq.suffix.lower(),"image/png"),"public, max-age=86400")
+                idx=int(p[1]); work=self._work(str(idx)); filename=Path(str(_metadata_for(work).get("cover_file",""))).name
+                file_path=COVERS/filename if filename else None
+                if file_path and file_path.is_file(): return self._send(200,file_path.read_bytes(),MIME.get(file_path.suffix.lower(),"image/png"),"public, max-age=86400")
                 return self._json(404,{"erro":"Capa local não encontrada."})
             if not p:
                 html = HTML.read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
                 return self._send(200, html.encode(), "text/html; charset=utf-8")
             if p == ["api", "estado"]:
-                return self._json(200, estado())
+                return self._json(200, state_snapshot())
             if p == ["api", "fontes"]:
                 return self._json(200, {"sources": SOURCE_MANAGER.list_sources(), "backups": SOURCE_MANAGER.backups(),
                     "adapters": [{"id": a.source_id, "name": a.display_name, "catalog_search": a.supports_catalog_search} for a in SOURCE_REGISTRY.all()],
                     "execution_policy": {"engines": ["native", "playwright"], "playwright_headless": False, "playwright_visible": True, "fallback_default": True},
                     "plugin_report": PLUGIN_LOAD_REPORT})
             if p == ["api", "download"]:
-                linhas, atual = DL["buf"].snapshot()
-                return self._json(200, {"rodando": DL["rodando"], "fila_ativa": _queue_active(), "obra": DL["obra"], "linhas": linhas,
-                                        "atual": atual, "resultado": DL["resultado"]})
+                rows, current = DL["buf"].snapshot()
+                return self._json(200, {"rodando": DL["rodando"], "fila_ativa": _queue_active(), "obra": DL["obra"], "linhas": rows,
+                                        "atual": current, "resultado": DL["resultado"]})
             if len(p) == 3 and p[:2] == ["api", "metadados"]:
-                return self._json(200, _with_cover(_metadata_for(self._obra(p[2])), int(p[2])))
+                return self._json(200, _with_cover(_metadata_for(self._work(p[2])), int(p[2])))
             if len(p) == 3 and p[:2] == ["api", "obra"]:
-                return self._json(200, capitulos(self._obra(p[2])))
-            if len(p) == 4 and p[:2] == ["api", "leitor"] and RE_CAP.match(p[3]):
-                return self._json(200, {"arquivos": imagens(g.raiz_obra(self._obra(p[2])) / p[3])})
-            if len(p) in (4, 5) and p[:2] == ["api", "novel"] and RE_CAP.match(p[3]) and (len(p) == 4 or p[4] == "comentarios"):
-                obra = self._obra(p[2])
-                if _adapter_for(obra).content_kind != "text": raise LookupError("Obra sem texto local.")
-                pasta = g.raiz_obra(obra) / p[3]
+                return self._json(200, chapter_list(self._work(p[2])))
+            if len(p) == 4 and p[:2] == ["api", "leitor"] and CHAPTER_RE.match(p[3]):
+                return self._json(200, {"arquivos": image_list(core.work_root(self._work(p[2])) / p[3])})
+            if len(p) in (4, 5) and p[:2] == ["api", "novel"] and CHAPTER_RE.match(p[3]) and (len(p) == 4 or p[4] == "comentarios"):
+                work = self._work(p[2])
+                if _adapter_for(work).content_kind != "text": raise LookupError("Obra sem texto local.")
+                folder_path = core.work_root(work) / p[3]
                 if len(p) == 5:
-                    d = _adapter_for(obra).ler_comentarios(pasta)
+                    d = _adapter_for(work).read_comments(folder_path)
                     return self._json(200, d) if d is not None else self._json(404, {"erro": "Comentários não baixados para este capítulo."})
-                ok, motivo = _adapter_for(obra).validar_texto(pasta)
-                if not ok: return self._json(404, {"erro": "Texto deste capítulo não está disponível localmente (" + motivo + ")."})
-                adapter = _adapter_for(obra)
-                d = adapter.ler_texto(pasta); d["tem_comentarios"] = (pasta / str(adapter.comments_filename or "comentarios.json")).is_file()
+                ok, reason_text = _adapter_for(work).validate_text(folder_path)
+                if not ok: return self._json(404, {"erro": "Texto deste capítulo não está disponível localmente (" + reason_text + ")."})
+                adapter = _adapter_for(work)
+                d = adapter.read_text_content(folder_path); d["tem_comentarios"] = (folder_path / str(adapter.comments_filename or "comentarios.json")).is_file()
                 return self._json(200, d)
-            if len(p) == 4 and p[0] == "img" and RE_CAP.match(p[2]) and RE_IMG.match(p[3]):
-                arq = g.raiz_obra(self._obra(p[1])) / p[2] / p[3]
-                if arq.is_file():
-                    return self._send(200, arq.read_bytes(), MIME[arq.suffix.lower()], "public, max-age=3600")
+            if len(p) == 4 and p[0] == "img" and CHAPTER_RE.match(p[2]) and IMAGE_RE.match(p[3]):
+                file_path = core.work_root(self._work(p[1])) / p[2] / p[3]
+                if file_path.is_file():
+                    return self._send(200, file_path.read_bytes(), MIME[file_path.suffix.lower()], "public, max-age=3600")
             self._json(404, {"erro": "Não encontrado."})
         except (LookupError, ValueError):
             self._json(404, {"erro": "Não encontrado."})
@@ -960,56 +960,56 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok() or not hmac.compare_digest(self.headers.get("X-Token", ""), TOKEN):
             return self._json(403, {"erro": "Requisição não autorizada."})
-        origem = self.headers.get("Origin")
-        if origem and origem not in self.server.origens:
+        origin = self.headers.get("Origin")
+        if origin and origin not in self.server.origin_hosts:
             return self._json(403, {"erro": "Origem não permitida."})
         try:
             n = int(self.headers.get("Content-Length", 0))
             if n < 0 or n > 10000: return self._json(413, {"erro":"Corpo excede o limite de 10 KB."})
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json": return self._json(415, {"erro":"Content-Type deve ser application/json."})
-            corpo = json.loads(self.rfile.read(n) or b"{}")
-            if not isinstance(corpo, dict):
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
                 raise ValueError
         except (ValueError, json.JSONDecodeError):
             return self._json(400, {"erro": "Corpo inválido."})
-        rota = urlparse(self.path).path
-        if rota == "/api/cache/capas/limpar":
+        route = urlparse(self.path).path
+        if route == "/api/cache/capas/limpar":
             try: code, obj = 200, _clear_cover_cache()
             except Exception as e: code, obj = 500, {"erro": f"Não foi possível limpar o cache de capas: {e}"}
-        elif rota == "/api/explorar/buscar":
+        elif route == "/api/explorar/buscar":
             try:
-                code, obj = 200, _search_unified_catalog(corpo.get("query"), str(corpo.get("source") or "all"))
+                code, obj = 200, _search_unified_catalog(body.get("query"), str(body.get("source") or "all"))
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fontes/adicionar":
+        elif route == "/api/fontes/adicionar":
             try:
                 result = SOURCE_MANAGER.add({
-                    "id": corpo.get("id"), "name": corpo.get("name"),
-                    "base_url": corpo.get("base_url"), "language": corpo.get("language", "pt-BR"),
+                    "id": body.get("id"), "name": body.get("name"),
+                    "base_url": body.get("base_url"), "language": body.get("language", "pt-BR"),
                     "adapter_id": None, "enabled": True, "status": "needs_adapter", "capabilities": [],
-                    "engine": corpo.get("engine", "native"),
-                    "fallback_playwright": corpo.get("fallback_playwright", True),
+                    "engine": body.get("engine", "native"),
+                    "fallback_playwright": body.get("fallback_playwright", True),
                 })
                 code, obj = 201, {"ok": True, **result, "aviso": "Fonte cadastrada. A inspeção identifica sinais técnicos, mas um adaptador específico ainda é necessário para pesquisar e baixar obras."}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fontes/atualizar":
+        elif route == "/api/fontes/atualizar":
             try:
-                source_id = str(corpo.get("id") or "")
-                changes = {k: corpo[k] for k in ("name", "base_url", "language", "enabled", "engine", "fallback_playwright") if k in corpo}
+                source_id = str(body.get("id") or "")
+                changes = {k: body[k] for k in ("name", "base_url", "language", "enabled", "engine", "fallback_playwright") if k in body}
                 current_source = SOURCE_MANAGER.get(source_id)
                 if "base_url" in changes and current_source and current_source.get("adapter_id"):
                     current_adapter = _adapter_by_id(current_source["adapter_id"])
-                    if not current_adapter.combina_url(changes["base_url"]):
+                    if not current_adapter.matches_url(changes["base_url"]):
                         raise ValueError("A nova URL não é reconhecida pelo adaptador vinculado. Desvincule ou implemente outro adaptador antes de alterar o domínio.")
-                if "adapter_id" in corpo:
-                    adapter_id = str(corpo.get("adapter_id") or "").strip().lower()
+                if "adapter_id" in body:
+                    adapter_id = str(body.get("adapter_id") or "").strip().lower()
                     adapter = _adapter_by_id(adapter_id)
                     if adapter_id != source_id:
                         raise ValueError("O ID da fonte precisa ser igual ao source_id exportado pelo adaptador. Cadastre novamente usando esse mesmo identificador.")
                     current = SOURCE_MANAGER.get(source_id)
-                    target_url = str(corpo.get("base_url") or (current or {}).get("base_url") or "")
-                    if not adapter.combina_url(target_url):
+                    target_url = str(body.get("base_url") or (current or {}).get("base_url") or "")
+                    if not adapter.matches_url(target_url):
                         raise ValueError("O adaptador selecionado não reconhece o domínio desta fonte.")
                     changes["adapter_id"] = adapter_id
                     changes["status"] = "ready"
@@ -1017,228 +1017,228 @@ class H(BaseHTTPRequestHandler):
                 code, obj = 200, {"ok": True, **result}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fontes/remover":
+        elif route == "/api/fontes/remover":
             try:
-                result = SOURCE_MANAGER.remove(str(corpo.get("id") or ""))
+                result = SOURCE_MANAGER.remove(str(body.get("id") or ""))
                 code, obj = 200, {"ok": True, **result}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fontes/restaurar":
+        elif route == "/api/fontes/restaurar":
             try:
-                result = SOURCE_MANAGER.restore(str(corpo.get("backup") or ""))
+                result = SOURCE_MANAGER.restore(str(body.get("backup") or ""))
                 code, obj = 200, {"ok": True, **result}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fontes/inspecionar":
+        elif route == "/api/fontes/inspecionar":
             try:
-                code, obj = 200, {"ok": True, "inspection": inspect_source(str(corpo.get("base_url") or ""))}
+                code, obj = 200, {"ok": True, "inspection": inspect_source(str(body.get("base_url") or ""))}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fontes/diagnosticar":
+        elif route == "/api/fontes/diagnosticar":
             try:
-                from mneme.sources.diagnostics import gerar_relatorio
-                code, obj = 200, {"ok": True, "relatorio": gerar_relatorio(str(corpo.get("base_url") or ""))}
+                from mneme.sources.diagnostics import generate_report
+                code, obj = 200, {"ok": True, "relatorio": generate_report(str(body.get("base_url") or ""))}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota in ("/api/config/ler", "/api/config/salvar"):
+        elif route in ("/api/config/ler", "/api/config/salvar"):
             try:
                 from mneme.sources import source_settings
-                if rota.endswith("salvar"):
-                    source_settings.salvar(corpo.get("fonte"), corpo.get("valores") or {})
-                code, obj = 200, {"ok": True, "fontes": source_settings.ler()}
+                if route.endswith("salvar"):
+                    source_settings.save_settings(body.get("fonte"), body.get("valores") or {})
+                code, obj = 200, {"ok": True, "fontes": source_settings.list_settings()}
             except Exception as e:
                 code, obj = 400, {"erro": str(e)}
-        elif rota == "/api/fila/iniciar":
+        elif route == "/api/fila/iniciar":
             try:
                 with QUEUE_LOCK:
-                    data=q.carregar_fila(QUEUE_FILE,recuperar=False); pend=q.tarefas_pendentes(data)
-                    if not pend: raise ValueError("Não há tarefas pendentes para executar.")
-                    _task_controller(pend[0]).ensure_allowed()
+                    data=q.load_queue(QUEUE_FILE,recover=False); pending_tasks=q.pending_tasks_of(data)
+                    if not pending_tasks: raise ValueError("Não há tarefas pendentes para executar.")
+                    _task_controller(pending_tasks[0]).ensure_allowed()
                     globals()["QUEUE_ENABLED"]=True
                 _ensure_queue_worker(); QUEUE_WAKE.set(); code,obj=200,{"ok":True}
             except Exception as e: code,obj=409,{"erro":str(e)}
-        elif rota == "/api/fila/repetir-falhas":
+        elif route == "/api/fila/repetir-falhas":
             try:
                 with QUEUE_LOCK:
-                    data=q.carregar_fila(QUEUE_FILE,recuperar=False); failed=[t for t in data["tasks"] if t.get("status")=="failed"]
-                    for t in failed: q.atualizar_status(data,t["id"],"pending",None)
-                    q.salvar_fila(QUEUE_FILE,data)
+                    data=q.load_queue(QUEUE_FILE,recover=False); failed=[t for t in data["tasks"] if t.get("status")=="failed"]
+                    for t in failed: q.update_status(data,t["id"],"pending",None)
+                    q.save_queue(QUEUE_FILE,data)
                 code,obj=200,{"ok":True,"reprogramadas":len(failed)}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/fila/cancelar-atual":
+        elif route == "/api/fila/cancelar-atual":
             try:
                 if not DL["rodando"]: raise ValueError("Não há download ativo.")
-                if not hasattr(g,"CANCEL_DOWNLOAD"): raise ValueError("O backend principal não oferece cancelamento cooperativo.")
-                globals()["PREEMPT_ID"]=None; g.CANCEL_DOWNLOAD.set(); code,obj=200,{"ok":True}
+                if not hasattr(core,"CANCEL_DOWNLOAD"): raise ValueError("O backend principal não oferece cancelamento cooperativo.")
+                globals()["PREEMPT_ID"]=None; core.CANCEL_DOWNLOAD.set(); code,obj=200,{"ok":True}
             except Exception as e: code,obj=409,{"erro":str(e)}
-        elif rota == "/api/fila/adicionar":
-            code,obj=_add_queue_task(corpo)
-        elif rota == "/api/fila/baixar-agora":
-            code,obj=_download_now(corpo)
-        elif rota == "/api/fila/limpar":
+        elif route == "/api/fila/adicionar":
+            code,obj=_add_queue_task(body)
+        elif route == "/api/fila/baixar-agora":
+            code,obj=_download_now(body)
+        elif route == "/api/fila/limpar":
             try:
                 with QUEUE_LOCK:
-                    data=q.carregar_fila(QUEUE_FILE,recuperar=False)
-                    antes=len(data["tasks"]); data["tasks"]=[t for t in data["tasks"] if t["status"]=="running"]
-                    q.salvar_fila(QUEUE_FILE,data); PRIORITY.clear(); globals()["QUEUE_ENABLED"]=False; globals()["PREEMPT_ID"]=None
-                code,obj=200,{"ok":True,"removidas":antes-len(data["tasks"])}
+                    data=q.load_queue(QUEUE_FILE,recover=False)
+                    before_state=len(data["tasks"]); data["tasks"]=[t for t in data["tasks"] if t["status"]=="running"]
+                    q.save_queue(QUEUE_FILE,data); PRIORITY.clear(); globals()["QUEUE_ENABLED"]=False; globals()["PREEMPT_ID"]=None
+                code,obj=200,{"ok":True,"removidas":before_state-len(data["tasks"])}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/capitulos/apagar":
-            code,obj=_delete_chapter(corpo)
-        elif rota == "/api/obras/apagar":
-            code,obj=_delete_work(corpo)
-        elif rota == "/api/fila/cancelar":
+        elif route == "/api/capitulos/apagar":
+            code,obj=_delete_chapter(body)
+        elif route == "/api/obras/apagar":
+            code,obj=_delete_work(body)
+        elif route == "/api/fila/cancelar":
             try:
-                tid=str(corpo.get("id",""))
+                tid=str(body.get("id",""))
                 with QUEUE_LOCK:
-                    data=q.carregar_fila(QUEUE_FILE,recuperar=False); task=next((t for t in data["tasks"] if t.get("id")==tid),None)
+                    data=q.load_queue(QUEUE_FILE,recover=False); task=next((t for t in data["tasks"] if t.get("id")==tid),None)
                     if not task or task.get("status") not in {"pending","interrupted","paused_limit"}: raise ValueError("A tarefa não pode ser cancelada neste estado.")
-                    q.atualizar_status(data,tid,"cancelled",{"reason":"cancelled_by_user"}); q.limpar_encerradas(data); q.salvar_fila(QUEUE_FILE,data)
+                    q.update_status(data,tid,"cancelled",{"reason":"cancelled_by_user"}); q.clear_finished(data); q.save_queue(QUEUE_FILE,data)
                 code,obj=200,{"ok":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/fila/mover":
+        elif route == "/api/fila/mover":
             try:
-                tid=str(corpo.get("id","")); delta=int(corpo.get("delta",0))
+                tid=str(body.get("id","")); delta=int(body.get("delta",0))
                 with QUEUE_LOCK:
-                    data=q.carregar_fila(QUEUE_FILE,recuperar=False); items=data["tasks"]
-                    vagas=[n for n,t in enumerate(items) if t["status"] in ESPERANDO|{"failed"}]
-                    k=next((k for k,n in enumerate(vagas) if items[n].get("id")==tid),None)
-                    if k is None or delta not in (-1,1) or not 0<=k+delta<len(vagas): raise ValueError("Não é possível mover a tarefa.")
-                    i,j=vagas[k],vagas[k+delta]
-                    items[i],items[j]=items[j],items[i]; q.salvar_fila(QUEUE_FILE,data)
-                    ordem=[t["id"] for t in items]; PRIORITY.sort(key=lambda x: ordem.index(x) if x in ordem else len(ordem))
+                    data=q.load_queue(QUEUE_FILE,recover=False); items=data["tasks"]
+                    slots=[n for n,t in enumerate(items) if t["status"] in WAITING_STATUSES|{"failed"}]
+                    k=next((k for k,n in enumerate(slots) if items[n].get("id")==tid),None)
+                    if k is None or delta not in (-1,1) or not 0<=k+delta<len(slots): raise ValueError("Não é possível mover a tarefa.")
+                    i,j=slots[k],slots[k+delta]
+                    items[i],items[j]=items[j],items[i]; q.save_queue(QUEUE_FILE,data)
+                    order_index=[t["id"] for t in items]; PRIORITY.sort(key=lambda x: order_index.index(x) if x in order_index else len(order_index))
                 code,obj=200,{"ok":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/obras/adicionar":
+        elif route == "/api/obras/adicionar":
             try:
-                info=_map_from_url(corpo.get("url","")); fonte_nova=info.get("fonte","lycantoons")
-                if any((str(x.get("id"))==str(info["id"]) or x.get("slug")==info["slug"]) and x.get("fonte","lycantoons")==fonte_nova for x in OBRAS): raise ValueError("Esta obra já está cadastrada.")
-                meta_inicial=info.pop("metadados",None); aviso=info.pop("aviso",None)
-                info["pasta"]=g.nome_pasta_seguro(info["nome"],info["slug"]); info["diretorio"]=str((g.WORKS_ROOT/info["pasta"]).resolve()); info["mneme_id"]=uuid.uuid4().hex
-                g.salvar_mapa(info); info.pop("capitulos",None); OBRAS.append(info); g.salvar_catalogo(OBRAS)
-                if meta_inicial: _salvar_meta_inicial(info,meta_inicial)
-                code,obj=200,{"ok":True,"obra":info,"aviso":aviso}
-            except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}","detalhe":_relatorio_erro_adicao(e,corpo.get("url",""))}
-        elif rota == "/api/obras/atualizar-mapa":
-            try: code,obj=200,_refresh_map(OBRAS[int(corpo.get("obra"))])
+                info=_map_from_url(body.get("url","")); new_source=info.get("fonte","lycantoons")
+                if any((str(x.get("id"))==str(info["id"]) or x.get("slug")==info["slug"]) and x.get("fonte","lycantoons")==new_source for x in WORKS): raise ValueError("Esta obra já está cadastrada.")
+                meta_inicial=info.pop("metadados",None); notice=info.pop("aviso",None)
+                info["pasta"]=core.safe_folder_name(info["nome"],info["slug"]); info["diretorio"]=str((core.WORKS_ROOT/info["pasta"]).resolve()); info["mneme_id"]=uuid.uuid4().hex
+                core.save_map(info); info.pop("capitulos",None); WORKS.append(info); core.save_catalog(WORKS)
+                if meta_inicial: _save_initial_metadata(info,meta_inicial)
+                code,obj=200,{"ok":True,"obra":info,"aviso":notice}
+            except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}","detalhe":_add_error_report(e,body.get("url",""))}
+        elif route == "/api/obras/atualizar-mapa":
+            try: code,obj=200,_refresh_map(WORKS[int(body.get("obra"))])
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
-        elif rota == "/api/obras/comentarios":
+        elif route == "/api/obras/comentarios":
             try:
-                obra=OBRAS[int(corpo.get("obra"))]
-                if not _adapter_for(obra).supports_comments: raise ValueError("Comentários não estão disponíveis para esta fonte.")
-                if not isinstance(corpo.get("ativo"),bool): raise ValueError("Valor inválido.")
-                obra["baixar_comentarios"]=corpo["ativo"]; g.salvar_catalogo(OBRAS); code,obj=200,{"ok":True,"ativo":corpo["ativo"]}
+                work=WORKS[int(body.get("obra"))]
+                if not _adapter_for(work).supports_comments: raise ValueError("Comentários não estão disponíveis para esta fonte.")
+                if not isinstance(body.get("ativo"),bool): raise ValueError("Valor inválido.")
+                work["baixar_comentarios"]=body["ativo"]; core.save_catalog(WORKS); code,obj=200,{"ok":True,"ativo":body["ativo"]}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/obras/remover":
+        elif route == "/api/obras/remover":
             try:
-                idx=int(corpo.get("obra")); obra=OBRAS[idx]
-                if corpo.get("confirmacao")!=obra.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
-                OBRAS.pop(idx); g.salvar_catalogo(OBRAS); code,obj=200,{"ok":True,"arquivos_preservados":True}
+                idx=int(body.get("obra")); work=WORKS[idx]
+                if body.get("confirmacao")!=work.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
+                WORKS.pop(idx); core.save_catalog(WORKS); code,obj=200,{"ok":True,"arquivos_preservados":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/obras/abrir-pasta":
+        elif route == "/api/obras/abrir-pasta":
             try:
-                folder=g.raiz_obra(OBRAS[int(corpo.get("obra"))]).resolve()
+                folder=core.work_root(WORKS[int(body.get("obra"))]).resolve()
                 if not folder.is_dir(): raise ValueError("Pasta da obra não existe.")
                 webbrowser.open(folder.as_uri()); code,obj=200,{"ok":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/integridade/verificar":
+        elif route == "/api/integridade/verificar":
             try:
-                completos,incompletos,sem_dados=_mod_fonte(OBRAS[int(corpo.get("obra"))]).verificar_obra(OBRAS[int(corpo.get("obra"))],detalhado=True)
-                code,obj=200,{"ok":True,"completos":completos,"incompletos":incompletos,"sem_dados":sem_dados}
+                complete_list,incomplete,without_data=_source_adapter(WORKS[int(body.get("obra"))]).verify_work(WORKS[int(body.get("obra"))],detailed=True)
+                code,obj=200,{"ok":True,"completos":complete_list,"incompletos":incomplete,"sem_dados":without_data}
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
-        elif rota == "/api/integridade/reconciliar":
+        elif route == "/api/integridade/reconciliar":
             try:
-                result=_mod_fonte(OBRAS[int(corpo.get("obra"))]).reconciliar_obra(OBRAS[int(corpo.get("obra"))],aplicar=corpo.get("aplicar") is True)
+                result=_source_adapter(WORKS[int(body.get("obra"))]).reconcile_work(WORKS[int(body.get("obra"))],apply=body.get("aplicar") is True)
                 code,obj=200,{"ok":True,"capitulos":len(result),"problemas":sum(1 for _,r,err in result if err or (r and r.get("faltantes_ou_invalidos")))}
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
-        elif rota == "/api/baixar":
-            code, obj = _add_queue_task(corpo)
-        elif rota == "/api/liberar":
-            code, obj = liberar(corpo)
-        elif rota == "/api/leitura/marcar":
+        elif route == "/api/baixar":
+            code, obj = _add_queue_task(body)
+        elif route == "/api/liberar":
+            code, obj = unblock(body)
+        elif route == "/api/leitura/marcar":
             try:
-                idx = int(corpo.get("obra"))
-                obra = OBRAS[idx]
-                numero = str(corpo.get("numero", "")).strip()
-                lido = corpo.get("lido")
-                if not numero or not isinstance(lido, bool):
+                idx = int(body.get("obra"))
+                work = WORKS[idx]
+                chapter_num = str(body.get("numero", "")).strip()
+                is_read = body.get("lido")
+                if not chapter_num or not isinstance(is_read, bool):
                     raise ValueError("Capítulo ou estado de leitura inválido.")
-                valid = {str(g.chave(c["numero"])) for c in g.carregar_caps(obra)}
-                if numero not in valid:
+                valid = {str(core.number_key(c["numero"])) for c in core.load_chapters(work)}
+                if chapter_num not in valid:
                     raise ValueError("Capítulo não encontrado nesta obra.")
                 with READ_LOCK:
                     data = _load_reading()
-                    item = data.setdefault(_reading_key(obra), {"read": [], "last_opened": None, "last_read": None, "positions": {}})
+                    item = data.setdefault(_reading_key(work), {"read": [], "last_opened": None, "last_read": None, "positions": {}})
                     read = {str(x) for x in item.get("read", [])}
-                    if lido:
-                        read.add(numero)
+                    if is_read:
+                        read.add(chapter_num)
                     else:
-                        read.discard(numero)
+                        read.discard(chapter_num)
                     item["read"] = sorted(read, key=lambda x: (float(x.split("_")[0]), x))
                     item["last_read"] = item["read"][-1] if item["read"] else None
                     _save_reading(data)
-                code, obj = 200, {"ok": True, "lido": lido}
+                code, obj = 200, {"ok": True, "lido": is_read}
             except (ValueError, TypeError, IndexError, KeyError) as e:
                 code, obj = 400, {"erro": str(e) or "Obra/capítulo inválido."}
-        elif rota == "/api/leitura/ultimo":
+        elif route == "/api/leitura/ultimo":
             try:
-                idx = int(corpo.get("obra"))
-                obra = OBRAS[idx]
-                numero = str(corpo.get("numero", "")).strip()
+                idx = int(body.get("obra"))
+                work = WORKS[idx]
+                chapter_num = str(body.get("numero", "")).strip()
                 with READ_LOCK:
                     data = _load_reading()
-                    item = data.setdefault(_reading_key(obra), {"read": [], "last_opened": None, "last_read": None, "positions": {}})
-                    item["last_opened"] = numero
+                    item = data.setdefault(_reading_key(work), {"read": [], "last_opened": None, "last_read": None, "positions": {}})
+                    item["last_opened"] = chapter_num
                     _save_reading(data)
                 code, obj = 200, {"ok": True}
             except (ValueError, TypeError, IndexError, KeyError) as e:
                 code, obj = 400, {"erro": str(e) or "Obra inválida."}
-        elif rota == "/api/leitura/marcar-lote":
+        elif route == "/api/leitura/marcar-lote":
             try:
-                idx=int(corpo.get("obra")); obra=OBRAS[idx]; nums=corpo.get("numeros"); lido=corpo.get("lido")
-                if not isinstance(nums,list) or len(nums)>500 or not isinstance(lido,bool): raise ValueError("Lista ou estado inválido.")
-                valid={str(g.chave(c["numero"])) for c in g.carregar_caps(obra)}; clean={str(x) for x in nums}
+                idx=int(body.get("obra")); work=WORKS[idx]; nums=body.get("numeros"); is_read=body.get("lido")
+                if not isinstance(nums,list) or len(nums)>500 or not isinstance(is_read,bool): raise ValueError("Lista ou estado inválido.")
+                valid={str(core.number_key(c["numero"])) for c in core.load_chapters(work)}; clean={str(x) for x in nums}
                 if not clean.issubset(valid): raise ValueError("Há capítulos que não pertencem à obra.")
                 with READ_LOCK:
-                    data=_load_reading(); item=data.setdefault(_reading_key(obra),{"read":[],"last_opened":None,"last_read":None,"positions":{}})
+                    data=_load_reading(); item=data.setdefault(_reading_key(work),{"read":[],"last_opened":None,"last_read":None,"positions":{}})
                     read={str(x) for x in item.get("read",[])}
-                    if lido: read.update(clean)
+                    if is_read: read.update(clean)
                     else: read.difference_update(clean)
                     item["read"]=sorted(read,key=lambda x:(float(x.split("_")[0]),x)); item["last_read"]=item["read"][-1] if item["read"] else None
                     _save_reading(data)
                 code,obj=200,{"ok":True,"alterados":len(clean)}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/leitura/posicao":
+        elif route == "/api/leitura/posicao":
             try:
-                idx=int(corpo.get("obra")); obra=OBRAS[idx]; numero=str(corpo.get("numero","")).strip(); ratio=float(corpo.get("scroll_ratio",0))
-                valid={str(g.chave(c["numero"])) for c in g.carregar_caps(obra)}
-                if numero not in valid or not 0<=ratio<=1: raise ValueError("Posição inválida.")
+                idx=int(body.get("obra")); work=WORKS[idx]; chapter_num=str(body.get("numero","")).strip(); ratio=float(body.get("scroll_ratio",0))
+                valid={str(core.number_key(c["numero"])) for c in core.load_chapters(work)}
+                if chapter_num not in valid or not 0<=ratio<=1: raise ValueError("Posição inválida.")
                 with READ_LOCK:
-                    data=_load_reading(); item=data.setdefault(_reading_key(obra),{"read":[],"last_opened":None,"last_read":None,"positions":{}})
-                    item.setdefault("positions",{})[numero]={"scroll_ratio":ratio}; _save_reading(data)
+                    data=_load_reading(); item=data.setdefault(_reading_key(work),{"read":[],"last_opened":None,"last_read":None,"positions":{}})
+                    item.setdefault("positions",{})[chapter_num]={"scroll_ratio":ratio}; _save_reading(data)
                 code,obj=200,{"ok":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
-        elif rota == "/api/metadados/buscar":
-            termo = str(corpo.get("query", "")).strip()[:120]; prov = str(corpo.get("provider") or "anilist")
-            nomes_prov = {"anilist": "AniList", "anilist_novel": "AniList (novels)", "jikan": "MyAnimeList", "illusia": "Illusia"}
-            if prov not in nomes_prov:
+        elif route == "/api/metadados/buscar":
+            search_term = str(body.get("query", "")).strip()[:120]; prov = str(body.get("provider") or "anilist")
+            provider_names = {"anilist": "AniList", "anilist_novel": "AniList (novels)", "jikan": "MyAnimeList", "illusia": "Illusia"}
+            if prov not in provider_names:
                 code, obj = 400, {"erro": "Fonte de metadados desconhecida."}
-            elif not termo and prov != "illusia":
+            elif not search_term and prov != "illusia":
                 code, obj = 400, {"erro": "Informe o nome da obra para pesquisar."}
             else:
                 try:
-                    if prov == "anilist": res = _anilist_search(termo)
-                    elif prov == "anilist_novel": res = _anilist_search(termo, True)
-                    elif prov == "jikan": res = _jikan_search(termo)
-                    else: res = _illusia_meta(OBRAS[int(corpo.get("obra"))])
+                    if prov == "anilist": res = _anilist_search(search_term)
+                    elif prov == "anilist_novel": res = _anilist_search(search_term, True)
+                    elif prov == "jikan": res = _jikan_search(search_term)
+                    else: res = _illusia_meta(WORKS[int(body.get("obra"))])
                     code, obj = 200, {"results": res}
                 except Exception as e:
-                    code, obj = 502, {"erro": f"Não foi possível consultar {nomes_prov[prov]}: {type(e).__name__}: {e}"}
-        elif rota == "/api/metadados/salvar":
+                    code, obj = 502, {"erro": f"Não foi possível consultar {provider_names[prov]}: {type(e).__name__}: {e}"}
+        elif route == "/api/metadados/salvar":
             try:
-                idx = int(corpo.get("obra"))
-                obra = OBRAS[idx]
-                meta = corpo.get("metadata")
+                idx = int(body.get("obra"))
+                work = WORKS[idx]
+                meta = body.get("metadata")
                 if not isinstance(meta, dict):
                     raise ValueError("Metadados inválidos.")
                 # Whitelist dos campos persistidos; valores externos nunca viram código/HTML.
@@ -1251,18 +1251,18 @@ class H(BaseHTTPRequestHandler):
                     if key in clean and isinstance(clean[key], str):
                         clean[key] = clean[key][:12000 if key == "description" else 1000]
                 with META_LOCK:
-                    data = _load_metadata(); prev = data.get(_meta_key(obra), {})
+                    data = _load_metadata(); prev = data.get(_meta_key(work), {})
                     prev = prev if isinstance(prev, dict) else {}
                     same = prev.get("cover_file") and prev.get("cover_url") == clean.get("cover_url") \
                         and (COVERS / Path(str(prev["cover_file"])).name).is_file()
                     if same: clean["cover_file"] = prev["cover_file"]
-                    else: clean = _cache_cover(clean, obra)
-                    data[_meta_key(obra)] = clean
+                    else: clean = _cache_cover(clean, work)
+                    data[_meta_key(work)] = clean
                     _save_metadata(data)
-                aviso = None
+                notice = None
                 if clean.get("cover_url") and not clean.get("cover_file"):
-                    aviso = "A capa não foi baixada: só são aceitas capas (https) de AniList, MyAnimeList e Illusia."
-                code, obj = 200, {**_with_cover(clean, idx), "aviso": aviso}
+                    notice = "A capa não foi baixada: só são aceitas capas (https) de AniList, MyAnimeList e Illusia."
+                code, obj = 200, {**_with_cover(clean, idx), "aviso": notice}
             except (ValueError, TypeError, IndexError, KeyError) as e:
                 code, obj = 400, {"erro": str(e) or "Obra/metadados inválidos."}
         else:
@@ -1271,31 +1271,31 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
-    global OBRAS
-    OBRAS = g.carregar_catalogo()
+    global WORKS
+    WORKS = core.load_catalog()
     changed = False
-    for obra in OBRAS:
-        if not obra.get("mneme_id"):
-            obra["mneme_id"] = uuid.uuid4().hex
+    for work in WORKS:
+        if not work.get("mneme_id"):
+            work["mneme_id"] = uuid.uuid4().hex
             changed = True
     if changed:
-        g.salvar_catalogo(OBRAS)
+        core.save_catalog(WORKS)
     try:
-        data = q.carregar_fila(QUEUE_FILE)  # recupera tarefas "running" de uma sessão anterior (somente aqui)
-        if q.limpar_encerradas(data): q.salvar_fila(QUEUE_FILE, data)
+        data = q.load_queue(QUEUE_FILE)  # recupera tarefas "running" de uma sessão anterior (somente aqui)
+        if q.clear_finished(data): q.save_queue(QUEUE_FILE, data)
     except ValueError as exc: print(f"AVISO: {exc}")
     srv = None
-    for porta in range(8765, 8800):
+    for port in range(8765, 8800):
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", porta), H)
+            srv = ThreadingHTTPServer(("127.0.0.1", port), H)
             break
         except OSError:
             continue
     if srv is None:
         raise SystemExit("Nenhuma porta livre entre 8765 e 8799.")
-    srv.hosts = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
-    srv.origens = {f"http://{h}" for h in srv.hosts}
-    url = f"http://127.0.0.1:{porta}/"
+    srv.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    srv.origin_hosts = {f"http://{h}" for h in srv.hosts}
+    url = f"http://127.0.0.1:{port}/"
     print(f"Interface web em {url} (somente neste computador). Ctrl+C para encerrar.")
     webbrowser.open(url)
     try:

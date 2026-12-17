@@ -70,6 +70,20 @@ class LayoutMigrationTests(unittest.TestCase):
             self.assertEqual((data / "fila_tarefas.json").read_text(), "DESTINATION")
             self.assertTrue(any("CONFLITO" in line for line in report))
 
+    def test_removes_root_pycache_instead_of_moving_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            data = base / "data"
+            (base / "__pycache__").mkdir()
+            (base / "__pycache__" / "old.pyc").write_bytes(b"x")
+            (data / "cache" / "python").mkdir(parents=True)
+            with patch.object(layout, "BASE_DIR", base), \
+                 patch.object(layout, "DATA_DIR", data), \
+                 patch.object(layout, "WORKS_DIR", data / "obras"):
+                report = layout.prepare_layout()
+            self.assertFalse((base / "__pycache__").exists())
+            self.assertFalse(any("__pycache__" in line for line in report))
+
 
 if __name__ == "__main__":
     unittest.main()

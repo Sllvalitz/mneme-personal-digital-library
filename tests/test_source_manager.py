@@ -25,7 +25,7 @@ class SourceManagerTests(unittest.TestCase):
 
     def test_update_and_restore_previous_version(self):
         self.manager.add({"id": "manga_site", "name": "Manga Site", "base_url": "https://example.com"})
-        before = self.manager.backups()
+        self.manager.backups()
         updated = self.manager.update("manga_site", {"enabled": False})
         self.assertFalse(self.manager.get("manga_site")["enabled"])
         restored = self.manager.restore(updated["backup"])

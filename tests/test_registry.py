@@ -14,8 +14,8 @@ def adapter(source_id, host):
         _controller_getter=lambda: None, _budget_getter=lambda: None,
         _url_detector=lambda url: host in url,
         _work_detector=None, _map_getter=lambda url: {},
-        _download=lambda work, interval: {}, _verify=lambda work, detalhado=True: (),
-        _reconcile=lambda work, aplicar=False: ())
+        _download=lambda work, interval: {}, _verify=lambda work, detailed=True: (),
+        _reconcile=lambda work, apply=False: ())
 
 
 class RegistryTests(unittest.TestCase):
@@ -42,12 +42,12 @@ class RegistryTests(unittest.TestCase):
             _controller_getter=lambda: None, _budget_getter=lambda: None,
             _url_detector=lambda url: "search.example" in url,
             _work_detector=None, _map_getter=lambda url: {}, _download=lambda work, interval: {},
-            _verify=lambda work, detalhado=True: (), _reconcile=lambda work, aplicar=False: (),
+            _verify=lambda work, detailed=True: (), _reconcile=lambda work, apply=False: (),
             _search_catalog=lambda query, **kw: [
                 {"title": "Result", "url": "https://search.example/title/1"},
                 {"title": "Foreign", "url": "https://evil.example/title/2"},
             ])
-        results = adapter.pesquisar_catalogo("result")
+        results = adapter.search_catalog("result")
         self.assertTrue(adapter.supports_catalog_search)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["source_id"], "searcher")
@@ -60,9 +60,9 @@ class RegistryTests(unittest.TestCase):
             supports_comments=False, _module=module, _controller_getter=lambda: None,
             _budget_getter=lambda: None, _url_detector=lambda url: "strategy.example" in url,
             _work_detector=None, _map_getter=lambda url: {}, _download=lambda work, interval: {},
-            _verify=lambda work, detalhado=True: (), _reconcile=lambda work, aplicar=False: (),
+            _verify=lambda work, detailed=True: (), _reconcile=lambda work, apply=False: (),
             _search_catalog=lambda query, **kw: received.update(kw) or [{"title":"One","url":"https://strategy.example/one"}])
-        adapter.pesquisar_catalogo("one", engine="playwright", fallback_playwright=False)
+        adapter.search_catalog("one", engine="playwright", fallback_playwright=False)
         self.assertEqual(received, {"engine":"playwright", "fallback_playwright":False})
 
     def test_loads_local_adapter_plugin_contract(self):
@@ -177,7 +177,7 @@ class CatalogRegressionTests(unittest.TestCase):
 
 
 class LatestCatalogBugRegressionTests(unittest.TestCase):
-    def test_illusia_removes_capa_suffix_and_uses_canonical_detail_title_and_cover(self):
+    def test_illusia_removes_cover_suffix_and_uses_canonical_detail_title_and_cover(self):
         from mneme.sources.builtin.illusia import _search_illusia
         from mneme.sources.web_fetch import _clean_catalog_title
         self.assertEqual(_clean_catalog_title("Evanescência – Os Caminhos da Esperança Capa"),
@@ -300,7 +300,7 @@ class BrowserPolicyTests(unittest.TestCase):
             def start(self): return Playwright()
             def stop(self): pass
 
-        module = SimpleNamespace(SITE="https://illusia.com.br", g=SimpleNamespace(
+        module = SimpleNamespace(SITE="https://illusia.com.br", core=SimpleNamespace(
             sync_playwright=lambda: Manager(), UA="test-agent"))
         results = _search_illusia(module, "obra", engine="playwright", fallback_playwright=True)
         self.assertEqual(results[0]["title"], "Obra de Teste")
