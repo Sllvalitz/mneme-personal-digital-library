@@ -51,7 +51,7 @@ SOURCE_MANAGER = SourceManager(
 BASE = Path(__file__).resolve().parents[2]
 HTML = Path(__file__).resolve().parent / "static" / "index.html"
 LOGO = BASE / "mneme-logo.png"
-FAVICON = BASE / "mneme-favicon.png"
+FAVICON = HTML.parent / "favicon.png"
 COVERS = core.ROOT / "covers"
 QUEUE_FILE = Path(getattr(core, "QUEUE_PATH", BASE / "fila_tarefas.json"))
 TOKEN = secrets.token_urlsafe(24)
@@ -63,7 +63,6 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
        "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://illusia.com.br https://cdn.lycantoons.com; "
        "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 WORKS = []
-LOCK = threading.Lock()
 META_FILE = core.ROOT / "mneme_metadados.json"
 META_LOCK = threading.Lock()
 READ_FILE = core.ROOT / "mneme_leitura.json"
@@ -502,17 +501,6 @@ def state_snapshot():
     return {"obras":works,"orcamento":budget_info,"bloqueio":block_info,"rodando":DL["rodando"],"fila_ativa":_queue_active(),"fontes":sources}
 
 
-def _worker(work, interval):
-    try:
-        with contextlib.redirect_stdout(DL["buf"]):
-            DL["resultado"] = _run_download(work, interval)
-    except Exception as e:
-        DL["resultado"] = {"status": "failed", "reason": f"{type(e).__name__}: {e}"}
-    finally:
-        DL["rodando"] = False
-
-
-
 def _queue_data():
     with QUEUE_LOCK: return q.load_queue(QUEUE_FILE,recover=False)
 
@@ -748,35 +736,6 @@ def _refresh_map(work):
     info["pasta"]=work["pasta"]; info["diretorio"]=str(core.work_root(work)); core.save_map(info)
     work.update({"id":info["id"],"nome":info["nome"],"url":info["url"],"fonte":info.get("fonte", work.get("fonte", "lycantoons"))}); core.save_catalog(WORKS)
     return {"ok":True,"capitulos":len(info["capitulos"]),"aviso":info.get("aviso")}
-
-def start_server(body):
-    with LOCK:
-        if DL["rodando"]:
-            return 409, {"erro": "Já existe um download em andamento."}
-        try:
-            idx = int(body["obra"])
-            if idx < 0:
-                raise IndexError
-            work = WORKS[idx]
-        except (KeyError, ValueError, IndexError, TypeError):
-            return 400, {"erro": "Obra inválida."}
-        interval = None
-        if body.get("inicio") not in (None, "") or body.get("fim") not in (None, ""):
-            try:
-                start_number, end = float(body["inicio"]), float(body["fim"])
-            except (KeyError, ValueError, TypeError):
-                return 400, {"erro": "Informe capítulo inicial e final válidos."}
-            if start_number > end:
-                return 400, {"erro": "O capítulo inicial deve ser menor ou igual ao final."}
-            interval = (str(start_number), str(end))
-        try:
-            _controller_for(work).ensure_allowed()
-        except core.PersistentBlockError as e:
-            return 409, {"erro": str(e)}
-        DL.update(rodando=True, obra=work["nome"], resultado=None, buf=LogBuffer())
-        threading.Thread(target=_worker, args=(work, interval), daemon=True).start()
-    return 200, {"ok": True}
-
 
 def unblock(body):
     if body.get("confirmacao") != "LIBERAR":
