@@ -118,7 +118,7 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 ## Histórico de atualizações
 
 <details>
-<summary><b>Dezembro de 2026 — reorganização do código</b></summary>
+<summary><b>v3.4.0 — reorganização do código</b></summary>
 <br>
 
 <ul>
@@ -132,7 +132,7 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 </details>
 
 <details>
-<summary><b>Dezembro de 2026 — interface e fila</b></summary>
+<summary><b>v3.3.0 — interface e fila</b></summary>
 <br>
 
 <ul>
