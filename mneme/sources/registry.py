@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Registro e contrato comum dos adaptadores de fontes.
 
-Os conectores legados continuam responsáveis por HTTP, parsing, limites,
+Os adaptadores continuam responsáveis por HTTP, parsing, limites,
 bloqueios e integridade. O registry apenas padroniza o despacho da aplicação.
 """
 from __future__ import annotations

@@ -75,7 +75,7 @@ Há três níveis de exclusão, todos com confirmação. Vale atenção à difer
 git clone https://github.com/Sllvalitz/mneme-personal-digital-library
 cd mneme-personal-digital-library
 python -m pip install -r requirements.txt
-python interface_web.py
+python -m mneme.web.server
 ```
 
 <p align="justify">
@@ -86,7 +86,7 @@ O navegador abre sozinho em um endereço como <code>http://127.0.0.1:8765/</code
 > Para encerrar, feche a janela do terminal. Fechar só a aba do navegador não encerra o programa.
 
 <p align="justify">
-Sua biblioteca inteira fica na pasta <code>data/</code>, que o Git ignora. Os testes automatizados não acessam os sites e rodam com <code>python -m unittest discover -s tests -v</code>.
+Sua biblioteca inteira fica na pasta <code>data/</code>, que o Git ignora. Para entender a organização das pastas e como adicionar um site novo, leia <a href="docs/ESTRUTURA.md">docs/ESTRUTURA.md</a>. Os testes automatizados não acessam os sites e rodam com <code>python -m unittest discover -s tests -v</code>.
 </p>
 
 > [!TIP]
@@ -95,7 +95,7 @@ Sua biblioteca inteira fica na pasta <code>data/</code>, que o Git ignora. Os te
 ## Limitações
 
 > [!WARNING]
-> O Μνήμη foi feito para uso individual e só pode ser acessado pelo computador onde está rodando. Ele suporta duas fontes; qualquer outro site exige um [adaptador em Python](fontes/adapters/README.md), e mudanças nos sites atuais podem interromper pesquisas e downloads até o código ser atualizado.
+> O Μνήμη foi feito para uso individual e só pode ser acessado pelo computador onde está rodando. Ele suporta duas fontes; qualquer outro site exige um [adaptador em Python](mneme/sources/adapters/README.md), e mudanças nos sites atuais podem interromper pesquisas e downloads até o código ser atualizado.
 >
 > Durante a operação, o Edge pode abrir em uma janela visível. Nas novels, apenas o primeiro lote de comentários carregado pela página é salvo. A interface tem somente tema escuro.
 
@@ -116,6 +116,20 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 </p>
 
 ## Histórico de atualizações
+
+<details>
+<summary><b>Dezembro de 2026 — reorganização do código</b></summary>
+<br>
+
+<ul>
+<li><p align="justify">Código organizado em pacotes: <code>core</code>, <code>sources</code>, <code>web</code> e <code>tools</code>.</p></li>
+<li><p align="justify">Adaptadores nativos (<code>builtin</code>) separados do núcleo; plugins ficam em <code>mneme/sources/adapters</code>.</p></li>
+<li><p align="justify">Projeto renomeado de Lycantoons para Mneme. Os arquivos <code>lycantoons_leitura.json</code> e <code>lycantoons_metadados.json</code> passam a <code>mneme_*.json</code> sozinhos, dentro de <code>data/</code>.</p></li>
+<li><p align="justify">Removidos a CLI antiga, o código sem uso e as migrações de versões antigas. Formato dos dados e rotas da API não mudaram.</p></li>
+<li><p align="justify">Novo guia <code>docs/ESTRUTURA.md</code>; 46 testes automatizados.</p></li>
+</ul>
+
+</details>
 
 <details>
 <summary><b>Dezembro de 2026 — interface e fila</b></summary>

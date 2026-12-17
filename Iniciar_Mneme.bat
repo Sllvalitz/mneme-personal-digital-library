@@ -6,7 +6,7 @@ echo Organizando os dados locais do Mneme...
 python -m mneme.tools.organize_data
 if errorlevel 1 (
   echo.
-  echo Falha ao organizar os dados. O gerenciador nao sera iniciado.
+  echo Falha ao organizar os dados. O programa nao sera iniciado.
   pause
   exit /b 1
 )

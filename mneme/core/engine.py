@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Núcleo legado de catálogo, download e integridade do Μνήμη.
+"""Núcleo compartilhado do Μνήμη: catálogo, download, limites e integridade.
 
-A camada `mneme.sources.registry` despacha operações para os conectores disponíveis.
-Este módulo mantém compatibilidade com o backend LycanToons original.
+A camada `mneme.sources.registry` despacha operações para os adaptadores das fontes;
+este módulo traz a infraestrutura que todos eles usam.
 Usa Edge visível via Playwright e não contorna controles de acesso.
 """
 from __future__ import annotations
