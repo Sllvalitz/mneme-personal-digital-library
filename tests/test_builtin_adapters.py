@@ -60,6 +60,8 @@ class BuiltinAdaptersTests(unittest.TestCase):
             self.assertEqual([o["pasta"] for o in found], ["Obra_Boa"])
             self.assertEqual(found[0]["fonte"], "lycantoons")
             self.assertEqual(found[0]["url"], "https://lycantoons.com/series/obra-boa")
+            self.assertEqual((found[0]["id"], found[0]["slug"], found[0]["nome"]),
+                             ("local:obra-boa", "obra-boa", "Obra Boa"))
 
 
 class CoreHooksTests(unittest.TestCase):
@@ -76,6 +78,24 @@ class CoreHooksTests(unittest.TestCase):
                 self.assertEqual([o["slug"] for o in first], ["achada"])
                 self.assertEqual(len(second), 1)
                 self.assertTrue((root / "catalogo.json").exists())
+
+    def test_work_already_in_catalog_is_not_imported_again(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            folder = root / "obras" / "Obra_Boa"
+            folder.mkdir(parents=True)
+            (folder / "capitulos.json").write_text(json.dumps([{"id": 1, "numero": 1}]), encoding="utf-8")
+            (folder / "ids.json").write_text("{}", encoding="utf-8")
+            catalog = root / "catalogo.json"
+            # Id e slug diferentes dos derivados do nome da pasta: só a pasta coincide.
+            catalog.write_text(json.dumps([{"id": "24", "slug": "outro-slug", "pasta": "Obra_Boa"}]), encoding="utf-8")
+            before = catalog.read_bytes()
+            with patch.object(engine, "ROOT", root), patch.object(engine, "WORKS_ROOT", root / "obras"), \
+                 patch.object(engine, "CATALOG_PATH", catalog), \
+                 patch.object(engine, "LOCAL_IMPORTERS", [lycantoons.discover_local_works]):
+                works = engine.load_catalog()
+            self.assertEqual([o["id"] for o in works], ["24"])
+            self.assertEqual(catalog.read_bytes(), before)
 
     def test_download_requires_a_pages_provider(self):
         with self.assertRaises(ValueError):

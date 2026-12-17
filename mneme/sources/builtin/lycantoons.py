@@ -87,14 +87,6 @@ def api_pages(core, c, root_dir, page=None):
 def discover_local_works(works_root):
     """Reconhece mapas já existentes na raiz sem mover nem alterar seus arquivos."""
     found_works = []
-    known_works = {
-        "necromante_catastrofico": {
-            "slug": "necromante-catastrofico",
-            "nome": "Necromante Catastrófico",
-            # ID da série já identificado na configuração do downloader anterior.
-            "id": "24",
-        }
-    }
     works_root.mkdir(parents=True, exist_ok=True)
     for folder_path in sorted(works_root.iterdir(), key=lambda x: x.name.casefold()):
         if not folder_path.is_dir() or folder_path.name.startswith("."):
@@ -113,12 +105,10 @@ def discover_local_works(works_root):
         except (OSError, json.JSONDecodeError, TypeError):
             continue
 
-        data = known_works.get(folder_path.name.casefold(), {})
-        slug = data.get("slug") or folder_path.name.casefold().replace("_", "-").replace(" ", "-")
-        name_value = data.get("nome") or re.sub(r"[_-]+", " ", folder_path.name).strip().title()
-        series_id = data.get("id") or f"local:{slug}"
+        slug = folder_path.name.casefold().replace("_", "-").replace(" ", "-")
+        name_value = re.sub(r"[_-]+", " ", folder_path.name).strip().title()
         found_works.append({
-            "id": str(series_id), "slug": slug, "nome": name_value,
+            "id": f"local:{slug}", "slug": slug, "nome": name_value,
             "url": f"{SITE}/series/{slug}", "fonte": "lycantoons", "pasta": folder_path.name,
             "diretorio": str(folder_path.resolve()),
             "adicionada_em": datetime.now(timezone.utc).isoformat(),

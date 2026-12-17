@@ -99,30 +99,30 @@ class SourceCatalogEndpointTests(unittest.TestCase):
         from mneme.sources.builtin.illusia import _search_illusia
         class Response:
             status_code = 200
-            text = '<a href="https://illusia.com.br/story/necromante/"><img src="/wp-content/necromante.jpg" alt="Necromante">Necromante</a>'
+            text = '<a href="https://illusia.com.br/story/exemplo/"><img src="/wp-content/exemplo.jpg" alt="Exemplo">Exemplo</a>'
             def raise_for_status(self): pass
         class Requests:
             def __init__(self): self.calls = []
             def get(self, url, **kwargs):
                 self.calls.append((url, kwargs))
                 if "/series/" in url:
-                    return Response('<h1 itemprop="name" class="chakra-heading css-svosbb">Necromante Catastrófico</h1><meta property="og:image" content="https://lycantoons.com/capas/necro.webp">')
+                    return Response('<h1 itemprop="name" class="chakra-heading css-svosbb">Obra Exemplo</h1><meta property="og:image" content="https://lycantoons.com/capas/exemplo.webp">')
                 return Response()
         req = Requests()
         module = SimpleNamespace(SITE='https://illusia.com.br', requests=req,
             HEADERS={'User-Agent':'test'}, REQUEST_CONTROLLER=None)
-        result = _search_illusia(module, 'necromante')
+        result = _search_illusia(module, 'exemplo')
         self.assertEqual(req.calls[0][0], 'https://illusia.com.br/')
-        self.assertEqual(req.calls[0][1]['params'], {'s':'necromante', 'post_type':'fcn_story'})
-        self.assertEqual(result[0]['title'], 'Necromante')
-        self.assertEqual(result[0]['url'], 'https://illusia.com.br/story/necromante/')
-        self.assertEqual(result[0]['cover_url'], 'https://illusia.com.br/wp-content/necromante.jpg')
+        self.assertEqual(req.calls[0][1]['params'], {'s':'exemplo', 'post_type':'fcn_story'})
+        self.assertEqual(result[0]['title'], 'Exemplo')
+        self.assertEqual(result[0]['url'], 'https://illusia.com.br/story/exemplo/')
+        self.assertEqual(result[0]['cover_url'], 'https://illusia.com.br/wp-content/exemplo.jpg')
 
     def test_lycantoons_uses_series_search_parameter(self):
         from mneme.sources.builtin.lycantoons import _search_lycantoons
         class Response:
             status_code = 200
-            text = '<a href="https://lycantoons.com/series/necromante-catastrofico"><img src="/capa.jpg" alt="Necromante Catastrófico">Necromante Catastrófico</a>'
+            text = '<a href="https://lycantoons.com/series/obra-exemplo"><img src="/capa.jpg" alt="Obra Exemplo">Obra Exemplo</a>'
             def raise_for_status(self): pass
         class Requests:
             def __init__(self): self.calls = []
@@ -133,7 +133,7 @@ class SourceCatalogEndpointTests(unittest.TestCase):
                 return Response()
         class ResponseWithDetail:
             status_code = 200
-            text = '<h1 itemprop="name" class="chakra-heading css-svosbb">Necromante Catastrófico</h1><meta property="og:image" content="https://lycantoons.com/capas/necro.webp">'
+            text = '<h1 itemprop="name" class="chakra-heading css-svosbb">Obra Exemplo</h1><meta property="og:image" content="https://lycantoons.com/capas/exemplo.webp">'
             def raise_for_status(self): pass
         req = Requests()
         module = SimpleNamespace(SITE='https://lycantoons.com', requests=req,
@@ -141,7 +141,7 @@ class SourceCatalogEndpointTests(unittest.TestCase):
         result = _search_lycantoons(module, 'necro')
         self.assertEqual(req.calls[0][0], 'https://lycantoons.com/series')
         self.assertEqual(req.calls[0][1]['params'], {'search':'necro'})
-        self.assertEqual(result[0]['title'], 'Necromante Catastrófico')
+        self.assertEqual(result[0]['title'], 'Obra Exemplo')
 
 class CatalogRegressionTests(unittest.TestCase):
     def test_parser_preserves_outer_anchor_when_markup_has_nested_anchor(self):
@@ -214,7 +214,7 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
         class Requests:
             def get(self, url, **kwargs):
                 if "/series/" in url:
-                    return Response('<div class="css-v103f6"><h1 itemprop="name" class="chakra-heading css-svosbb">Necromante Catastrófico</h1><img data-src="https://lycantoons.com/capas/necro.webp"></div>')
+                    return Response('<div class="css-v103f6"><h1 itemprop="name" class="chakra-heading css-svosbb">Obra Exemplo</h1><img data-src="https://lycantoons.com/capas/exemplo.webp"></div>')
                 return Response()
         class Locator:
             first = None
@@ -223,7 +223,7 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
         class Page:
             def goto(self, *args, **kwargs): self.url=args[0]
             def locator(self, selector): return Locator()
-            def content(self): return '<a href="/series/necromante-catastrofico"><img data-src="/card.webp" alt="sem cap. há 5 meses O Neto do Imperador Sagrado é um Necromante CAP. 116 · ★ 4.7">sem cap. há 5 meses O Neto do Imperador Sagrado é um Necromante CAP. 116 · ★ 4.7</a>'
+            def content(self): return '<a href="/series/obra-exemplo"><img data-src="/card.webp" alt="sem cap. há 5 meses Outra Obra Qualquer CAP. 116 · ★ 4.7">sem cap. há 5 meses Outra Obra Qualquer CAP. 116 · ★ 4.7</a>'
         class Browser:
             def new_page(self, **kwargs): return Page()
             def close(self): pass
@@ -238,8 +238,8 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
                                  REQUEST_CONTROLLER=None, sync_playwright=lambda: Manager(), UA="test")
         result = _search_lycantoons(module, "necro")
         self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["title"], "Necromante Catastrófico")
-        self.assertEqual(result[0]["cover_url"], "https://lycantoons.com/capas/necro.webp")
+        self.assertEqual(result[0]["title"], "Obra Exemplo")
+        self.assertEqual(result[0]["cover_url"], "https://lycantoons.com/capas/exemplo.webp")
 
 class RemoteCoverRenderingTests(unittest.TestCase):
     def test_remote_results_render_source_image_url_directly(self):
@@ -255,18 +255,18 @@ class LycanToonsFallbackImportRegressionTests(unittest.TestCase):
         from mneme.sources.builtin.lycantoons import _search_lycantoons
         class Response:
             status_code = 200
-            text = '<a href="/series/necromante-catastrofico" title="Necromante Catastrófico"><img data-src="/cover.webp"></a>'
+            text = '<a href="/series/obra-exemplo" title="Obra Exemplo"><img data-src="/cover.webp"></a>'
             def raise_for_status(self): pass
         class Requests:
             def get(self, url, **kwargs):
-                if '/series/necromante-catastrofico' in url:
+                if '/series/obra-exemplo' in url:
                     raise RuntimeError('detail unavailable')
                 return Response()
         module = SimpleNamespace(SITE='https://lycantoons.com', requests=Requests(),
                                  HEADERS={}, REQUEST_CONTROLLER=None)
         result = _search_lycantoons(module, 'necro')
         self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]['title'], 'Necromante Catastrófico')
+        self.assertEqual(result[0]['title'], 'Obra Exemplo')
 
 class BrowserPolicyTests(unittest.TestCase):
     def test_illusia_playwright_mode_uses_visible_edge_for_catalog(self):
