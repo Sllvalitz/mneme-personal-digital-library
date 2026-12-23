@@ -6,7 +6,7 @@ import os
 
 from mneme.core import engine as g
 from . import runtime
-from .builtin import illusia
+from .adapters import illusia
 
 MAXIMUM = 600.0
 

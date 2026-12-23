@@ -1,18 +1,19 @@
 """Camada de adaptadores de fontes do Μνήμη."""
+from pathlib import Path
+
 from .registry import SourceRegistry
 
-__all__ = ["SourceRegistry", "build_registry"]
+__all__ = ["SourceRegistry", "build_registry", "ADAPTERS_DIR"]
+
+ADAPTERS_DIR = Path(__file__).resolve().parent / "adapters"
 
 
 def build_registry(core):
-    """Cria o registro com os adaptadores que já vêm com o Mneme.
+    """Carrega todos os adaptadores de `mneme/sources/adapters`.
 
-    `core` é o módulo de infraestrutura compartilhada (mneme.core.engine). Cada adaptador
-    nativo fica em `mneme/sources/builtin/<site>.py` e exporta `create_adapter`.
+    `core` é a infraestrutura compartilhada (mneme.core.engine). O resultado do
+    carregamento, com os erros de cada arquivo, fica em `registry.load_report`.
     """
-    from .builtin import illusia, lycantoons
-
     registry = SourceRegistry()
-    for module in (lycantoons, illusia):
-        registry.register(module.create_adapter(core))
+    registry.load_report = registry.load_plugins(ADAPTERS_DIR, {"core": core})
     return registry

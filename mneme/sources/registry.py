@@ -7,6 +7,7 @@ bloqueios e integridade. O registry apenas padroniza o despacho da aplicação.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from urllib.parse import urlparse
@@ -181,23 +182,32 @@ class SourceRegistry:
         loaded, errors = [], []
         if not directory.exists():
             return {"loaded": loaded, "errors": errors}
-        for path in sorted(directory.glob("*.py"), key=lambda p: p.name.casefold()):
-            if path.name.startswith("_"):
+        package = directory.resolve() == Path(__file__).resolve().parent / "adapters"
+        # LycanToons primeiro: é a fonte padrão de registros antigos sem o campo `fonte`.
+        first = {"lycantoons": 0, "illusia": 1}
+        for path in sorted(directory.glob("*.py"), key=lambda p: (first.get(p.stem, 2), p.name.casefold())):
+            if path.name.startswith("_") or path.stem.casefold() in self._by_id:
                 continue
             module_name = f"mneme_source_plugin_{path.stem}"
             try:
-                spec = spec_from_file_location(module_name, path)
-                if not spec or not spec.loader:
-                    raise ImportError("Não foi possível preparar o módulo.")
-                module = module_from_spec(spec)
-                spec.loader.exec_module(module)
+                if package:
+                    # Mesmo módulo que um `import` normal: o estado não é duplicado.
+                    module = import_module(f"mneme.sources.adapters.{path.stem}")
+                else:
+                    spec = spec_from_file_location(module_name, path)
+                    if not spec or not spec.loader:
+                        raise ImportError("Não foi possível preparar o módulo.")
+                    module = module_from_spec(spec)
+                    spec.loader.exec_module(module)
                 factory = getattr(module, "create_adapter", None)
                 if not callable(factory):
                     raise TypeError("O plugin precisa exportar create_adapter(context).")
                 runtime = None
                 plugin_context = context or {}
                 core = plugin_context.get("core") if isinstance(plugin_context, dict) else None
-                if core is not None and hasattr(core, "DailyChapterBudget"):
+                # OWN_LIMITS: a fonte já guarda os próprios limites e contagem em arquivo seu.
+                if (core is not None and hasattr(core, "DailyChapterBudget")
+                        and not getattr(module, "OWN_LIMITS", False)):
                     # Cada fonte recebe limites, esperas e bloqueio próprios.
                     runtime = runtime_for(core, path.stem)
                     plugin_context = {**plugin_context, "core": ScopedCore(core, runtime)}

@@ -123,7 +123,7 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 
 <ul>
 <li><p align="justify">Código organizado em pacotes: <code>core</code>, <code>sources</code>, <code>web</code> e <code>tools</code>.</p></li>
-<li><p align="justify">Adaptadores nativos (<code>builtin</code>) separados do núcleo; plugins ficam em <code>mneme/sources/adapters</code>.</p></li>
+<li><p align="justify">Todos os adaptadores de fontes ficam em <code>mneme/sources/adapters</code>, separados do núcleo.</p></li>
 <li><p align="justify">Projeto renomeado de Lycantoons para Mneme. Os arquivos <code>lycantoons_leitura.json</code> e <code>lycantoons_metadados.json</code> passam a <code>mneme_*.json</code> sozinhos, dentro de <code>data/</code>.</p></li>
 <li><p align="justify">Removidos a CLI antiga, o código sem uso e as migrações de versões antigas. Formato dos dados e rotas da API não mudaram.</p></li>
 <li><p align="justify">Novo guia <code>docs/ESTRUTURA.md</code>; 46 testes automatizados.</p></li>

@@ -32,22 +32,15 @@ from mneme.core import layout
 layout.prepare_layout()
 from mneme.core import engine as core
 from mneme.core import task_queue as q
-from mneme.sources.builtin import illusia as illusia
-from mneme.sources.builtin import lycantoons
+from mneme.sources.adapters import illusia
 from mneme.sources import build_registry
 from mneme.sources.manager import SourceManager
 from mneme.sources.discovery import inspect_source
 from mneme.sources.catalog import group_candidates, normalize_title
 
 SOURCE_REGISTRY = build_registry(core)
-PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_plugins(Path(__file__).resolve().parents[1] / "sources" / "adapters", {"core": core, "illusia": illusia})
-SOURCE_MANAGER = SourceManager(
-    core.ROOT / "fontes_registry.json", core.ROOT / "backups" / "fontes",
-    builtins=(
-        {"id": "lycantoons", "name": "LycanToons", "base_url": lycantoons.SITE, "language": "pt-BR", "adapter_id": "lycantoons", "status": "ready", "capabilities": ["catalog", "chapters", "images", "download", "integrity"]},
-        {"id": "illusia", "name": "Illusia", "base_url": illusia.SITE, "language": "pt-BR", "adapter_id": "illusia", "status": "ready", "capabilities": ["catalog", "chapters", "text", "comments", "download", "integrity"]},
-    ),
-)
+PLUGIN_LOAD_REPORT = SOURCE_REGISTRY.load_report
+SOURCE_MANAGER = SourceManager(core.ROOT / "fontes_registry.json", core.ROOT / "backups" / "fontes")
 # Todo adaptador instalado em sources/adapters aparece cadastrado e pronto para usar.
 SOURCE_MANAGER.sync_adapters([
     {"id": a.source_id, "name": a.display_name, "base_url": a.base_url, "language": a.language,

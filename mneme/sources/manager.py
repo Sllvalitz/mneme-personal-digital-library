@@ -134,7 +134,8 @@ class SourceManager:
                                capabilities=item["capabilities"], updated_at=_utc_now())
                 changed = True
         if changed:
-            self._snapshot("antes_atualizar")
+            if json.loads(self.config_path.read_text(encoding="utf-8-sig")).get("sources"):
+                self._snapshot("antes_atualizar")
             self._write(data)
         return changed
 

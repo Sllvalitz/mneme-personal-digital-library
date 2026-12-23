@@ -5,7 +5,7 @@ Tudo o que é específico do site fica neste módulo: endereços, formato da pá
 da obra, API de páginas dos capítulos, busca no catálogo e reconhecimento de
 obras locais. A infraestrutura compartilhada (limites de requisição, orçamento
 diário, catálogo, download e verificação de integridade) vem do núcleo, que é
-recebido em `create_adapter(core)`.
+recebido em `create_adapter(context)`.
 """
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from mneme.sources.web_fetch import (
 SITE = "https://lycantoons.com"
 API = SITE + "/api/chapters/{id}/view-pages"
 SOURCE_ID = "lycantoons"
+# Usa os limites de config.json e a contagem já existente do núcleo.
+OWN_LIMITS = True
 HOSTS = {"lycantoons.com", "www.lycantoons.com"}
 
 
@@ -244,8 +246,9 @@ def fetch_metadata(site, work, engine="native", fallback_playwright=True):
     return _fetch_metadata_with_engine(site, str((work or {}).get("url") or ""), engine, fallback_playwright)
 
 
-def create_adapter(core):
-    """Cria o adaptador do LycanToons sobre o núcleo `core` (mneme.core.engine)."""
+def create_adapter(context):
+    """Cria o adaptador do LycanToons sobre `context["core"]` (mneme.core.engine)."""
+    core = context["core"]
     site = _SiteModule(core, SITE=SITE)
     core.register_local_importer(discover_local_works)
 
@@ -254,7 +257,7 @@ def create_adapter(core):
 
     return SourceAdapter(
         source_id=SOURCE_ID, display_name="LycanToons", content_kind="images",
-        supports_comments=False, _module=site, image_hosts=("cdn.lycantoons.com",),
+        supports_comments=False, _module=site, base_url=SITE, image_hosts=("cdn.lycantoons.com",),
         _controller_getter=lambda: core.REQUEST_CONTROLLER,
         _budget_getter=lambda: core.DAILY_BUDGET,
         _url_detector=matches_url,

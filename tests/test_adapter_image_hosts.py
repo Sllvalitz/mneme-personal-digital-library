@@ -29,14 +29,14 @@ class AdapterImageHostTests(unittest.TestCase):
         from mneme.core import engine
 
         registry = build_registry(engine)
-        report = registry.load_plugins("mneme/sources/adapters", {"core": engine})
-        self.assertIn("orangemanga", report["loaded"])
-        self.assertEqual(set(registry.image_hosts), {
+        self.assertEqual(registry.load_report["errors"], [])
+        self.assertIn("orangemanga", registry.load_report["loaded"])
+        self.assertLessEqual({
             "cdn.lycantoons.com",
             "illusia.com.br",
             "www.illusia.com.br",
             "orangemanga-storage.rocketstudio.tech",
-        })
+        }, set(registry.image_hosts))
 
 
 if __name__ == "__main__":

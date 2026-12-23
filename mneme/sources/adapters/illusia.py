@@ -55,6 +55,10 @@ SOURCE_DEFAULTS = {
 # --------------------------------------------------------------------------- #
 # Configuração própria da fonte (config.json do projeto não é alterado)
 # --------------------------------------------------------------------------- #
+# Usa os limites de config_fontes.json e a contagem própria já existentes.
+OWN_LIMITS = True
+
+
 def load_source_config(path=SOURCES_CONFIG_PATH):
     """Carrega config_fontes.json; cria os padrões se o arquivo não existir."""
     path = Path(path)
@@ -1009,9 +1013,9 @@ def _search_illusia(module, query, engine="native", fallback_playwright=True):
     return out[:30]
 
 
-def create_adapter(core=None):
-    """Cria o adaptador do Illusia. O núcleo já é importado por este módulo; `core` existe
-    apenas para manter a mesma assinatura dos demais adaptadores."""
+def create_adapter(context=None):
+    """Cria o adaptador do Illusia. O núcleo já é importado por este módulo; `context`
+    existe para manter a mesma assinatura dos demais adaptadores."""
     module = sys.modules[__name__]
 
     def metadata(work, engine="native", fallback_playwright=True):
@@ -1020,7 +1024,7 @@ def create_adapter(core=None):
 
     return SourceAdapter(
         source_id=SOURCE_KEY, display_name="Illusia", content_kind="text",
-        supports_comments=True, _module=module, image_hosts=("illusia.com.br", "www.illusia.com.br"),
+        supports_comments=True, _module=module, base_url=SITE, image_hosts=("illusia.com.br", "www.illusia.com.br"),
         _controller_getter=controller, _budget_getter=budget,
         _url_detector=is_illusia_link, _work_detector=is_illusia_work,
         _map_getter=get_map,

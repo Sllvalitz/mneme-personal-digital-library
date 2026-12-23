@@ -445,7 +445,7 @@ O nome do arquivo precisa ser igual ao `source_id`.
    `cover_url`, `description`, `content_type`, `language`, `external_id`.
 8. Mangá/manhwa: baixe com `core.download_work(work, interval=..., pages_provider=..., engine=...,
    fallback_playwright=...)`; `pages_provider(capitulo, raiz_da_obra, page)` devolve as URLs das páginas.
-   Novel: me peça `mneme/sources/builtin/illusia.py`, que é o exemplo de fonte de texto.
+   Novel: me peça `mneme/sources/adapters/illusia.py`, que é o exemplo de fonte de texto.
 9. Não altere `server.py`, a interface nem outras fontes, a menos que seja indispensável; explique o motivo.
 
 ## Como entregar

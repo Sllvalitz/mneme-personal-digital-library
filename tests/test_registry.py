@@ -96,7 +96,7 @@ class RemoteSearchParsingTests(unittest.TestCase):
 
 class SourceCatalogEndpointTests(unittest.TestCase):
     def test_illusia_uses_wordpress_custom_post_type_search(self):
-        from mneme.sources.builtin.illusia import _search_illusia
+        from mneme.sources.adapters.illusia import _search_illusia
         class Response:
             status_code = 200
             text = '<a href="https://illusia.com.br/story/exemplo/"><img src="/wp-content/exemplo.jpg" alt="Exemplo">Exemplo</a>'
@@ -119,7 +119,7 @@ class SourceCatalogEndpointTests(unittest.TestCase):
         self.assertEqual(result[0]['cover_url'], 'https://illusia.com.br/wp-content/exemplo.jpg')
 
     def test_lycantoons_uses_series_search_parameter(self):
-        from mneme.sources.builtin.lycantoons import _search_lycantoons
+        from mneme.sources.adapters.lycantoons import _search_lycantoons
         class Response:
             status_code = 200
             text = '<a href="https://lycantoons.com/series/obra-exemplo"><img src="/capa.jpg" alt="Obra Exemplo">Obra Exemplo</a>'
@@ -178,7 +178,7 @@ class CatalogRegressionTests(unittest.TestCase):
 
 class LatestCatalogBugRegressionTests(unittest.TestCase):
     def test_illusia_removes_cover_suffix_and_uses_canonical_detail_title_and_cover(self):
-        from mneme.sources.builtin.illusia import _search_illusia
+        from mneme.sources.adapters.illusia import _search_illusia
         from mneme.sources.web_fetch import _clean_catalog_title
         self.assertEqual(_clean_catalog_title("Evanescência – Os Caminhos da Esperança Capa"),
                          "Evanescência – Os Caminhos da Esperança")
@@ -206,7 +206,7 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
         self.assertEqual(parser.links[0]["image"], "/img/capa.jpg")
 
     def test_lycantoons_falls_back_to_rendered_browser_dom(self):
-        from mneme.sources.builtin.lycantoons import _search_lycantoons
+        from mneme.sources.adapters.lycantoons import _search_lycantoons
         class Response:
             status_code = 200
             def __init__(self, text='<html><body><div id="app"></div></body></html>'): self.text = text
@@ -254,7 +254,7 @@ class RemoteCoverRenderingTests(unittest.TestCase):
 
 class LycanToonsFallbackImportRegressionTests(unittest.TestCase):
     def test_fallback_title_filter_does_not_raise_name_error_when_detail_fails(self):
-        from mneme.sources.builtin.lycantoons import _search_lycantoons
+        from mneme.sources.adapters.lycantoons import _search_lycantoons
         class Response:
             status_code = 200
             text = '<a href="/series/obra-exemplo" title="Obra Exemplo"><img data-src="/cover.webp"></a>'
@@ -273,7 +273,7 @@ class LycanToonsFallbackImportRegressionTests(unittest.TestCase):
 class BrowserPolicyTests(unittest.TestCase):
     def test_illusia_playwright_mode_uses_visible_edge_for_catalog(self):
         from types import SimpleNamespace
-        from mneme.sources.builtin.illusia import _search_illusia
+        from mneme.sources.adapters.illusia import _search_illusia
         launches = []
 
         class Response:
@@ -310,7 +310,7 @@ class BrowserPolicyTests(unittest.TestCase):
 
     def test_explicit_http_block_does_not_trigger_browser_fallback(self):
         from types import SimpleNamespace
-        from mneme.sources.builtin.illusia import _search_illusia
+        from mneme.sources.adapters.illusia import _search_illusia
         browser_calls = []
 
         class Response:
@@ -330,7 +330,7 @@ class BrowserPolicyTests(unittest.TestCase):
 
 class RenderedFallbackTests(unittest.TestCase):
     def test_lycantoons_rendered_fallback_uses_module_user_agent(self):
-        from mneme.sources.builtin.lycantoons import _fetch_lycantoons_rendered
+        from mneme.sources.adapters.lycantoons import _fetch_lycantoons_rendered
         seen = {}
 
         class Locator:

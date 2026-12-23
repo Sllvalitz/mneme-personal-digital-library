@@ -11,8 +11,7 @@ Guia rápido para quem está começando.
 | `requirements.txt` | bibliotecas Python necessárias |
 | `mneme/core/` | base compartilhada: download, limites, catálogo, pastas de dados e fila |
 | `mneme/sources/` | tudo sobre os sites (fontes): registro, busca, diagnóstico |
-| `mneme/sources/builtin/` | adaptadores nativos (LycanToons e Illusia) |
-| `mneme/sources/adapters/` | plugins que você adiciona |
+| `mneme/sources/adapters/` | todas as fontes, um arquivo por site |
 | `mneme/web/` | servidor local (`server.py`) e interface (`static/`: `index.html`, `css/`, `js/`; ver `docs/DESIGN_SYSTEM.md`) |
 | `mneme/tools/` | utilitários, como o `organize_data.py` |
 | `tests/` | testes automáticos |
@@ -48,27 +47,18 @@ O Git ignora essa pasta. Faça backup dela por conta própria.
 Um adaptador ensina o Mneme a lidar com um site. Ele entrega um `SourceAdapter`
 (definido em `mneme/sources/registry.py`).
 
-- **Nativos** (`builtin/`): vêm com o projeto, exportam `create_adapter(core)` e são
-  registrados em `mneme/sources/__init__.py`.
-- **Plugins** (`adapters/`): carregados sozinhos ao iniciar. Exportam
-  `create_adapter(context)`; `context["core"]` é o núcleo e `context["illusia"]` o
-  módulo do Illusia. Arquivos começando com `_` são ignorados.
+Todos os adaptadores ficam em `mneme/sources/adapters/`, fazem parte do projeto e são carregados
+do mesmo jeito ao iniciar: cada arquivo exporta `create_adapter(context)`, com o núcleo em
+`context["core"]`. Arquivos começando com `_` são ignorados. A fonte é cadastrada sozinha.
 
 Um plugin é código que roda com as suas permissões: instale só o que você revisou.
 
 ## Como adicionar um site novo
 
-1. Gere o relatório do site:
-
-   ```
-   python -m mneme.sources.diagnostics https://endereco-do-site
-   ```
-
-2. Com o relatório, crie `mneme/sources/adapters/<id>.py` com a função
-   `create_adapter(context)`. Use os arquivos de `builtin/` como exemplo.
-3. Rode os testes e reinicie o programa. Erros de carregamento aparecem em
-   `plugin_report`, na resposta de `/api/fontes`.
-4. Na interface, cadastre a fonte com o **mesmo ID** do adaptador e vincule os dois.
-5. Teste a busca, o mapa da obra e o download de um capítulo.
+1. Em **Fontes**, cole o endereço de uma obra do site e clique em **Gerar relatório para IA**.
+2. Envie o relatório a uma IA. Ela cria `mneme/sources/adapters/<id>.py`.
+3. Salve o arquivo, rode os testes e reinicie o programa. Erros de carregamento aparecem em Fontes.
+4. Teste a busca, o mapa da obra e o download de um capítulo.
+5. Faça o commit do arquivo para que ele venha junto em quem baixar o projeto.
 
 Respeite os termos de uso e os bloqueios do site. Não contorne CAPTCHA, paywall ou login.
