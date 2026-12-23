@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from urllib.parse import urlparse
+import re
+from .runtime import ScopedCore, runtime_for
 
 
 @dataclass
@@ -31,6 +33,9 @@ class SourceAdapter:
     comments_filename: str | None = None
     _search_catalog: object = None
     _metadata_getter: object = None
+    image_hosts: tuple[str, ...] = ()
+    base_url: str = ""
+    language: str = "pt-BR"
 
     def matches_work(self, work: dict) -> bool:
         if self._work_detector:
@@ -110,6 +115,24 @@ class SourceAdapter:
 class SourceRegistry:
     def __init__(self): self._by_id = {}; self._adapters = []
 
+    @property
+    def image_hosts(self) -> tuple[str, ...]:
+        """Hosts HTTPS explicitamente declarados pelos adaptadores carregados."""
+        hosts = set()
+        for adapter in self._adapters:
+            declared = getattr(adapter, "image_hosts", ()) or ()
+            if isinstance(declared, str):
+                declared = (declared,)
+            for raw_host in declared:
+                host = str(raw_host or "").strip().rstrip(".").encode("idna").decode("ascii").lower()
+                # Somente nomes DNS exatos. Não aceitar URL, porta, caminho ou wildcard.
+                if not host or len(host) > 253 or not re.fullmatch(
+                    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", host
+                ):
+                    raise ValueError(f"Host de imagem inválido declarado por {adapter.source_id}: {raw_host!r}")
+                hosts.add(host)
+        return tuple(sorted(hosts))
+
     def register(self, adapter: SourceAdapter):
         key = adapter.source_id.casefold()
         if not key or key in self._by_id:
@@ -171,9 +194,22 @@ class SourceRegistry:
                 factory = getattr(module, "create_adapter", None)
                 if not callable(factory):
                     raise TypeError("O plugin precisa exportar create_adapter(context).")
-                adapter = factory(context or {})
+                runtime = None
+                plugin_context = context or {}
+                core = plugin_context.get("core") if isinstance(plugin_context, dict) else None
+                if core is not None and hasattr(core, "DailyChapterBudget"):
+                    # Cada fonte recebe limites, esperas e bloqueio próprios.
+                    runtime = runtime_for(core, path.stem)
+                    plugin_context = {**plugin_context, "core": ScopedCore(core, runtime)}
+                adapter = factory(plugin_context)
                 if not isinstance(adapter, SourceAdapter):
                     raise TypeError("create_adapter(context) deve retornar SourceAdapter.")
+                if runtime is not None:
+                    if adapter.source_id != path.stem:
+                        raise ValueError("O nome do arquivo precisa ser igual ao source_id do adaptador.")
+                    runtime.name = adapter.display_name
+                if not adapter.base_url:
+                    adapter.base_url = str(getattr(module, "SITE", "") or "")
                 self.register(adapter)
                 loaded.append(adapter.source_id)
             except Exception as exc:

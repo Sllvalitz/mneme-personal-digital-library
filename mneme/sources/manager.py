@@ -100,6 +100,7 @@ class SourceManager:
         self.config_path = Path(config_path)
         self.backup_dir = Path(backup_dir)
         self.builtins = tuple(builtins)
+        self.adapter_records = ()
         self.required_builtin_ids = {str(x.get("id") or "").casefold() for x in self.builtins}
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         self.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -108,6 +109,34 @@ class SourceManager:
             self._write({"schema_version": SCHEMA_VERSION, "sources": records})
         else:
             self._read()  # fail loudly on malformed persisted configuration
+
+    def sync_adapters(self, records):
+        """Cadastra ou vincula sozinho todo adaptador instalado (sem passo manual)."""
+        self.adapter_records = tuple(records)
+        data = self._read()
+        sources, changed = data["sources"], False
+        for record in self.adapter_records:
+            try:
+                item = validate_source(record)
+            except ValueError:
+                continue
+            current = next((x for x in sources if x["id"] == item["id"]), None)
+            if current is None:
+                # Endereço já cadastrado à mão com outro nome: o adaptador assume o cadastro.
+                pending = next((x for x in sources if not x["adapter_id"]
+                                and x["base_url"].casefold() == item["base_url"].casefold()), None)
+                if pending is not None:
+                    sources.remove(pending)
+                sources.append(item)
+                changed = True
+            elif not current["adapter_id"]:
+                current.update(adapter_id=item["id"], status="ready",
+                               capabilities=item["capabilities"], updated_at=_utc_now())
+                changed = True
+        if changed:
+            self._snapshot("antes_atualizar")
+            self._write(data)
+        return changed
 
     def _read(self):
         try:
@@ -190,7 +219,8 @@ class SourceManager:
         item = next((x for x in data["sources"] if x["id"] == key), None)
         if item is None:
             raise LookupError("Fonte não encontrada.")
-        if key in self.required_builtin_ids or item.get("adapter_id") in {"lycantoons", "illusia"}:
+        if (key in self.required_builtin_ids or item.get("adapter_id") in {"lycantoons", "illusia"}
+                or any(x.get("id") == key for x in self.adapter_records)):
             raise ValueError("Fontes nativas não podem ser removidas; você pode desativá-las.")
         backup = self._snapshot("antes_remover")
         data["sources"] = [x for x in data["sources"] if x["id"] != key]
@@ -227,4 +257,5 @@ class SourceManager:
             raise ValueError("O backup não contém todas as fontes nativas obrigatórias: " + ", ".join(sorted(missing)))
         safety = self._snapshot("antes_restaurar")
         self._write({"schema_version": SCHEMA_VERSION, "sources": normalized})
+        self.sync_adapters(self.adapter_records)
         return {"restored": name, "safety_backup": safety, "count": len(normalized)}

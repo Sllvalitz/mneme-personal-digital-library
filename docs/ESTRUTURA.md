@@ -13,7 +13,7 @@ Guia rápido para quem está começando.
 | `mneme/sources/` | tudo sobre os sites (fontes): registro, busca, diagnóstico |
 | `mneme/sources/builtin/` | adaptadores nativos (LycanToons e Illusia) |
 | `mneme/sources/adapters/` | plugins que você adiciona |
-| `mneme/web/` | servidor local (`server.py`) e interface (`static/`) |
+| `mneme/web/` | servidor local (`server.py`) e interface (`static/`: `index.html`, `css/`, `js/`; ver `docs/DESIGN_SYSTEM.md`) |
 | `mneme/tools/` | utilitários, como o `organize_data.py` |
 | `tests/` | testes automáticos |
 | `data/` | sua biblioteca (fora do Git) |

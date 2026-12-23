@@ -1,0 +1,101 @@
+/* ==========================================================================
+   Μνήμη · Design Tokens
+   Única fonte de valores visuais. Para mudar a identidade, edite este arquivo.
+   Convenção: --c-* cor · --fs-* tamanho de texto · --sp-* espaço · --r-* raio
+              --elev-* elevação · --dur-* duração · --h-* dimensão de componente
+   ========================================================================== */
+:root{
+  color-scheme:dark;
+
+  /* Superfícies sólidas (do fundo da janela até o que está mais "alto") */
+  --c-bg:#0b0c0f;
+  --c-surface-1:#131419;      /* cards, sidebar, tabela */
+  --c-surface-2:#1a1c23;      /* campos, botões secundários */
+  --c-surface-3:#23252e;      /* hover, menus, popovers */
+  --c-surface-4:#2d303b;      /* pressionado, trilhas de progresso */
+  --c-separator:#262933;      /* linhas finas */
+  --c-separator-strong:#383c4a;
+
+  /* Conteúdo */
+  --c-text:#f3f3f6;
+  --c-text-2:#b6b9c5;         /* secundário */
+  --c-text-3:#8d91a0;         /* terciário (≥ 4,5:1 sobre as superfícies) */
+  --c-text-disabled:#5d6170;
+
+  /* Cor de destaque: "latão", herdada do logotipo. Usada só em ação principal,
+     foco, item ativo e progresso de leitura. */
+  --c-accent:#e2ba6c;
+  --c-accent-hover:#edc97f;
+  --c-accent-press:#c9a35a;
+  --c-on-accent:#171209;
+  --c-accent-tint:rgba(226,186,108,.12);
+  --c-accent-line:rgba(226,186,108,.42);
+
+  /* Semânticas (sempre acompanhadas de texto ou ícone, nunca só cor) */
+  --c-ok:#4fc58b;   --c-ok-tint:rgba(79,197,139,.13);
+  --c-warn:#f2b84b; --c-warn-tint:rgba(242,184,75,.13);
+  --c-bad:#ff6f6b;  --c-bad-tint:rgba(255,111,107,.13);
+  --c-info:#74aaff; --c-info-tint:rgba(116,170,255,.13);
+  --c-destructive:#c8423f; --c-destructive-hover:#d9514e;
+
+  --c-scrim:rgba(4,5,8,.72);
+  --c-bg-rgb:11,12,15;        /* usado em degradês que se fundem ao fundo */
+
+  /* Tipografia. Pilha do sistema (a CSP não permite fontes externas):
+     SF Pro no Apple, Segoe UI Variable no Windows 11. */
+  --font-ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,"Noto Serif",serif;
+  --font-mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",Menlo,monospace;
+
+  --fs-caption2:11px; --fs-caption:12px; --fs-footnote:13px; --fs-subhead:14px;
+  --fs-body:15px;     --fs-callout:16px; --fs-headline:17px;
+  --fs-title3:20px;   --fs-title2:24px;  --fs-title1:30px;  --fs-large:36px;
+  --fw-regular:400; --fw-medium:500; --fw-semibold:600; --fw-bold:700;
+  --lh-tight:1.15; --lh-snug:1.3; --lh-body:1.5; --lh-relaxed:1.7;
+  --ls-display:-.022em; --ls-caps:.08em;
+
+  /* Espaçamento (grade de 4 pt) */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px;
+  --sp-6:24px; --sp-7:32px; --sp-8:40px; --sp-9:56px;
+
+  /* Raios */
+  --r-xs:6px; --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:22px; --r-full:999px;
+
+  /* Elevação (superfícies sólidas + sombra) */
+  --elev-1:0 1px 2px rgba(0,0,0,.45);
+  --elev-2:0 8px 24px rgba(0,0,0,.45);
+  --elev-3:0 20px 56px rgba(0,0,0,.6);
+  --ring:0 0 0 1px var(--c-separator);
+
+  /* Blur convencional: somente no fundo derivado da capa */
+  --hero-blur:42px;
+  --hero-sat:1.2;
+  --hero-dim:.5;
+
+  /* Movimento */
+  --dur-fast:120ms; --dur:200ms; --dur-slow:320ms;
+  --ease:cubic-bezier(.2,.8,.2,1);
+
+  /* Dimensões de componentes */
+  --h-control:36px;       /* campo, botão (ponteiro fino) */
+  --h-control-lg:44px;    /* alvo de toque (Apple HIG: 44 pt) */
+  --h-topbar:56px;
+  --h-tabbar:58px;
+  --w-sidebar:248px;
+  --w-content:1480px;
+  --pad-x:var(--sp-7);
+  --pad-y:var(--sp-6);
+  --cover-ratio:2/3;
+  --z-sticky:10; --z-nav:45; --z-menu:50; --z-modal:55; --z-reader:60; --z-toast:70; --z-error:90;
+}
+
+@media (pointer:coarse){
+  :root{--h-control:var(--h-control-lg)}
+}
+@media (max-width:900px){
+  :root{--pad-x:var(--sp-5);--pad-y:var(--sp-5)}
+}
+@media (max-width:700px){
+  :root{--pad-x:var(--sp-4);--pad-y:var(--sp-4);--hero-blur:30px}
+}

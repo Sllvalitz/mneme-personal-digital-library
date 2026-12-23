@@ -887,7 +887,8 @@ def filter_chapter_range(chapter_list, interval=None):
     return [c for c in sorted_items if start_value <= float(c["numero"]) <= end]
 
 
-def download_work(work, interval=None, engine="playwright", fallback_playwright=True, pages_provider=None):
+def download_work(work, interval=None, engine="playwright", fallback_playwright=True, pages_provider=None,
+                  controller=None, quota=None, options=None):
     """Baixa os capítulos de uma obra em imagens.
 
     `pages_provider(capitulo, raiz_da_obra, page)` devolve as URLs das páginas do capítulo; quem sabe
@@ -895,6 +896,9 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
     """
     if pages_provider is None:
         raise ValueError("download_work precisa de pages_provider (função do adaptador que lista as páginas do capítulo).")
+    controller = controller or REQUEST_CONTROLLER
+    quota = quota or DAILY_BUDGET
+    options = options or CONFIG["download"]
     CANCEL_DOWNLOAD.clear()
     if (engine == "playwright" or fallback_playwright) and sync_playwright is None:
         print("Playwright não instalado. Execute: python -m pip install playwright")
@@ -935,7 +939,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
             if (folder_path / ".ok").exists():
                 (folder_path / ".ok").unlink(missing_ok=True)
             try:
-                budget = DAILY_BUDGET.reserve(work.get("id", work.get("slug", "obra")), c["id"])
+                budget = quota.reserve(work.get("id", work.get("slug", "obra")), c["id"])
             except DailyLimitReached as e:
                 print(f"\nLIMITE DIÁRIO: {e}")
                 stop_reason = "paused_limit"
@@ -979,15 +983,15 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                     start_page_status(i, len(urls))
                     try:
                         if page is not None:
-                            response = REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo", lambda: page.goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                            response = controller.execute_with_retry("imagem_capitulo", lambda: page.goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
                             if response is None or response.status != 200:
                                 status = response.status if response else "sem resposta"
                                 raise RuntimeError(f"HTTP {status}: imagem não disponível.")
                             ct = (response.headers.get("content-type") or "").lower(); body = response.body()
                         else:
-                            response = REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo_http", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                            response = controller.execute_with_retry("imagem_capitulo_http", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
                             if response.status_code in (403,429,503):
-                                REQUEST_CONTROLLER.activate_block("imagem_capitulo_http", response.status_code, "A fonte recusou o acesso à imagem.")
+                                controller.activate_block("imagem_capitulo_http", response.status_code, "A fonte recusou o acesso à imagem.")
                                 raise RuntimeError(f"HTTP {response.status_code}: acesso recusado.")
                             response.raise_for_status(); ct=(response.headers.get("content-type") or "").lower(); body=response.content
                         if not ct.startswith("image/"): raise RuntimeError(f"Resposta não é imagem ({ct}).")
@@ -997,7 +1001,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                         msg=str(image_exc).casefold()
                         denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
                         if engine != "native" or not fallback_playwright or denied: raise
-                        response=REQUEST_CONTROLLER.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                        response=controller.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
                         if response is None or response.status != 200: raise RuntimeError(f"HTTP {response.status if response else 'sem resposta'} no fallback de imagem.")
                         ct=(response.headers.get("content-type") or "").lower(); body=response.body()
                         if not ct.startswith("image/"): raise RuntimeError(f"Fallback não retornou imagem ({ct}).")
@@ -1009,7 +1013,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                     finish_page_status()
                     downloaded_count += 1
                     panel.page_completed(downloaded=True)
-                    pause(CONFIG["download"]["page_interval_seconds"])
+                    pause(options["page_interval_seconds"])
                 if stop_reason == "cancelled":
                     panel.interrupted("cancelado pelo operador")
                     break
@@ -1028,7 +1032,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                     log_event("warning", "chapter_incomplete", "Capítulo ficou incompleto", work_id=str(work.get("id", work.get("slug", "obra"))),
                               work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
                               pages_total=len(urls), pages_downloaded=downloaded_count)
-                processed += 1; pause(CONFIG["download"]["chapter_interval_seconds"])
+                processed += 1; pause(options["chapter_interval_seconds"])
             except Exception as e:
                 panel.interrupted("falha")
                 error_list += 1; print(f"  ERRO: {e}")

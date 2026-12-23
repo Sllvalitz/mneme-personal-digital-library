@@ -73,6 +73,16 @@ class SourceManagerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manager.restore(backup.name)
 
+    def test_installed_adapter_is_registered_or_linked_automatically(self):
+        record = {"id": "novafonte", "name": "Nova Fonte", "base_url": "https://nova.example", "adapter_id": "novafonte"}
+        self.manager.add({"id": "cadastro_manual", "name": "Manual", "base_url": "https://nova.example"})
+        self.assertTrue(self.manager.sync_adapters([record]))
+        self.assertEqual([x["id"] for x in self.manager.list_sources()], ["novafonte"])
+        self.assertEqual(self.manager.get("novafonte")["status"], "ready")
+        self.assertFalse(self.manager.sync_adapters([record]))
+        with self.assertRaises(ValueError):
+            self.manager.remove("novafonte")
+
     def test_discovery_rejects_private_network_targets(self):
         with self.assertRaises(ValueError):
             inspect_source("http://127.0.0.1:8765")

@@ -1020,7 +1020,7 @@ def create_adapter(core=None):
 
     return SourceAdapter(
         source_id=SOURCE_KEY, display_name="Illusia", content_kind="text",
-        supports_comments=True, _module=module,
+        supports_comments=True, _module=module, image_hosts=("illusia.com.br", "www.illusia.com.br"),
         _controller_getter=controller, _budget_getter=budget,
         _url_detector=is_illusia_link, _work_detector=is_illusia_work,
         _map_getter=get_map,

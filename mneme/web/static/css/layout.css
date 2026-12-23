@@ -1,0 +1,108 @@
+/* ==========================================================================
+   Μνήμη · Estrutura do aplicativo
+   Desktop: sidebar fixa + barra superior. Tablet/celular (≤ 900 px): barra de
+   abas inferior e "Mais" abre o menu completo como folha inferior.
+   ========================================================================== */
+.app{min-height:100vh}
+
+/* ---------- Sidebar ---------- */
+.sidebar{position:fixed;inset:0 auto 0 0;width:var(--w-sidebar);z-index:var(--z-nav);overflow-y:auto;overscroll-behavior:contain;
+  display:flex;flex-direction:column;gap:var(--sp-5);padding:var(--sp-5) var(--sp-3);background:var(--c-surface-1);border-right:1px solid var(--c-separator)}
+.brand{display:block;padding:var(--sp-1) var(--sp-2) var(--sp-2);border-radius:var(--r-sm);text-decoration:none}
+.brandlogo{display:block;width:172px;height:auto;max-width:100%;aspect-ratio:auto}
+.navgroup{display:grid;gap:2px}
+.navlabel{padding:0 var(--sp-3) var(--sp-2);color:var(--c-text-3);text-transform:uppercase;letter-spacing:var(--ls-caps);font-size:var(--fs-caption2);font-weight:var(--fw-semibold)}
+.navitem{position:relative;justify-content:flex-start;width:100%;min-height:40px;padding:0 var(--sp-3);gap:var(--sp-3);background:transparent;border:0;color:var(--c-text-2);border-radius:var(--r-sm);font-size:var(--fs-body);font-weight:var(--fw-medium);text-align:left}
+.navitem:hover:not(:disabled){background:var(--c-surface-2);color:var(--c-text)}
+.navitem:active:not(:disabled){transform:none;background:var(--c-surface-3)}
+.navitem .icon{color:var(--c-text-3);transition:color var(--dur-fast)}
+.navitem.active{background:var(--c-accent-tint);color:var(--c-text);font-weight:var(--fw-semibold)}
+.navitem.active .icon{color:var(--c-accent)}
+.navitem.active::before{content:"";position:absolute;left:-12px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--c-accent)}
+.navbadge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;display:inline-grid;place-items:center;border-radius:var(--r-full);background:var(--c-accent);color:var(--c-on-accent);font-size:var(--fs-caption2);font-weight:var(--fw-bold)}
+.navbadge[hidden]{display:none}
+.sidefoot{display:block;margin-top:auto;width:100%;height:auto;text-align:left;padding:var(--sp-3) var(--sp-4);background:var(--c-surface-2);border:1px solid var(--c-separator);border-radius:var(--r-md);white-space:normal}
+.sidefoot strong{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-footnote);font-weight:var(--fw-semibold)}
+.sidefoot .dot{width:8px;height:8px;border-radius:50%;background:var(--c-ok);flex:0 0 auto}
+.sidefoot small{display:block;margin-top:2px;color:var(--c-text-3);font-size:var(--fs-caption);font-weight:var(--fw-regular)}
+.sidefoot.is-busy .dot{background:var(--c-accent);animation:pulse 1.6s ease-in-out infinite}
+.sidefoot.is-blocked{border-color:rgba(255,111,107,.45);background:var(--c-bad-tint)}
+.sidefoot.is-blocked .dot{background:var(--c-bad)}
+@keyframes pulse{50%{opacity:.35}}
+.navbackdrop{position:fixed;inset:0;background:var(--c-scrim);z-index:calc(var(--z-nav) - 1);animation:fade var(--dur) var(--ease)}
+.navbackdrop[hidden]{display:none}
+.sheet-head{display:none}
+
+/* ---------- Área principal ---------- */
+.main{margin-left:var(--w-sidebar);min-width:0}
+.topbar{position:sticky;top:0;z-index:var(--z-sticky);height:var(--h-topbar);display:flex;align-items:center;gap:var(--sp-4);padding:0 var(--pad-x);background:var(--c-bg);border-bottom:1px solid var(--c-separator)}
+.menubtn{display:none}
+.crumb{font-size:var(--fs-subhead);color:var(--c-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.topsearch{margin-left:auto;width:min(360px,40vw)}
+.content{padding:var(--pad-y) var(--pad-x) var(--sp-9);max-width:var(--w-content);margin:0 auto}
+
+/* ---------- Header da biblioteca: busca, filtros, ordenação e adicionar ---------- */
+.libtools{display:none}
+body[data-page="library"] .topbar{height:auto;min-height:var(--h-topbar);flex-wrap:wrap;column-gap:var(--sp-3);row-gap:var(--sp-2);padding-top:var(--sp-3);padding-bottom:var(--sp-3)}
+body[data-page="library"] .topbar .crumb{flex-basis:100%}
+body[data-page="library"] .topsearch{margin-left:0;width:min(300px,100%)}
+body[data-page="library"] .content{max-width:none}
+body[data-page="library"] .libtools{display:flex;margin-left:auto;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
+.libtools select{min-width:220px}
+
+/* ---------- Cabeçalho de página ---------- */
+.page-header,.pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-5);margin-bottom:var(--sp-5)}
+.page-header h1,.pagehead h1{font-size:var(--fs-large);font-weight:var(--fw-bold);margin:var(--sp-1) 0}
+.page-header p,.pagehead p{color:var(--c-text-3);font-size:var(--fs-body)}
+.page-actions,.headactions{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center}
+
+/* ---------- Barra de abas (celular/tablet) ---------- */
+.tabbar{display:none}
+
+@media(max-width:900px){
+  .main{margin-left:0}
+  .menubtn{display:none}
+  .topbar{padding:0 var(--pad-x);gap:var(--sp-3)}
+  .topbar .crumb{display:none}
+  .topsearch{margin-left:0;width:100%}
+  body[data-page="library"] .topsearch{width:100%}
+  body[data-page="library"] .libtools{width:100%;margin-left:0;gap:var(--sp-2)}
+  .content{padding-bottom:calc(var(--h-tabbar) + var(--sp-7) + env(safe-area-inset-bottom))}
+
+  .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--z-nav) + 1);display:grid;grid-template-columns:repeat(4,1fr);
+    height:calc(var(--h-tabbar) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);
+    background:var(--c-surface-1);border-top:1px solid var(--c-separator)}
+  .tab{position:relative;flex-direction:column;gap:2px;min-height:var(--h-tabbar);height:var(--h-tabbar);padding:0 var(--sp-1);background:transparent;border:0;border-radius:0;color:var(--c-text-3);font-size:var(--fs-caption2);font-weight:var(--fw-medium)}
+  .tab:hover:not(:disabled),.tab:active:not(:disabled){background:transparent;transform:none}
+  .tab .icon{width:24px;height:24px}
+  .tab.active{color:var(--c-accent)}
+  .tab .navbadge{position:absolute;top:5px;left:calc(50% + 6px);min-width:16px;height:16px;font-size:10px;padding:0 4px;margin:0}
+
+  /* "Ajustes": tela inteira só com as configurações do sistema */
+  .sidebar{inset:0;width:100%;border:0;padding:calc(var(--sp-3) + env(safe-area-inset-top)) var(--sp-4) var(--sp-5);gap:var(--sp-4);background:var(--c-bg);
+    transform:translateY(24px);opacity:0;visibility:hidden;transition:transform var(--dur) var(--ease),opacity var(--dur),visibility 0s linear var(--dur);z-index:calc(var(--z-nav) + 2)}
+  body.navopen .sidebar{transform:none;opacity:1;visibility:visible;transition-delay:0s}
+  .sidebar .brand,.sidebar .navgroup[aria-label="Biblioteca"],.sidebar .sidefoot,.sidebar .navlabel{display:none}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between}
+  .sheet-head h2{font-size:var(--fs-title1);font-weight:var(--fw-bold)}
+  .sidebar .navgroup[aria-label="Sistema"]{gap:var(--sp-2)}
+  .sidebar .navitem{min-height:60px;padding:0 var(--sp-4);font-size:var(--fs-headline);background:var(--c-surface-1);border:1px solid var(--c-separator);border-radius:var(--r-md)}
+  .sidebar .navitem.active{background:var(--c-accent-tint)}
+  .sidebar .navitem.active::before{display:none}
+  .navitem{min-height:var(--h-control-lg)}
+  .navitem.active::before{left:-16px}
+  .brand{padding-top:0}
+  .brandlogo{width:140px}
+  .navbackdrop{z-index:calc(var(--z-nav) + 1)}
+  body.reader-open .tabbar{display:none}
+}
+@media(max-width:700px){
+  body[data-page="library"] .topbar{position:static}
+  .libtools .library-categories{width:100%;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+  .libtools select{flex:1;min-width:0;min-height:var(--h-control-lg)}
+  .libtools .viewswitch{display:none}
+  .libtools #add-work-open{min-height:var(--h-control-lg);padding:0 var(--sp-3)}
+  .page-header h1,.pagehead h1{font-size:var(--fs-title1)}
+  .page-header,.pagehead{align-items:flex-start;flex-direction:column;gap:var(--sp-3)}
+  .headactions button{min-height:var(--h-control-lg)}
+}

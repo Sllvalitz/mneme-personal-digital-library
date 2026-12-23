@@ -254,7 +254,7 @@ def create_adapter(core):
 
     return SourceAdapter(
         source_id=SOURCE_ID, display_name="LycanToons", content_kind="images",
-        supports_comments=False, _module=site,
+        supports_comments=False, _module=site, image_hosts=("cdn.lycantoons.com",),
         _controller_getter=lambda: core.REQUEST_CONTROLLER,
         _budget_getter=lambda: core.DAILY_BUDGET,
         _url_detector=matches_url,

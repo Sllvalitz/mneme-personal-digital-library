@@ -244,7 +244,9 @@ class LatestCatalogBugRegressionTests(unittest.TestCase):
 class RemoteCoverRenderingTests(unittest.TestCase):
     def test_remote_results_render_source_image_url_directly(self):
         from pathlib import Path
-        html = (Path(__file__).resolve().parents[1] / "mneme" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+        static = Path(__file__).resolve().parents[1] / "mneme" / "web" / "static"
+        # A interface web foi dividida: marcação em index.html e lógica em js/app.js.
+        html = (static / "index.html").read_text(encoding="utf-8") + (static / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn('find(c=>c.cover_url)?.cover_url', html)
         self.assertIn('src:remoteCover', html)
         self.assertIn('referrerPolicy:"no-referrer"', html)

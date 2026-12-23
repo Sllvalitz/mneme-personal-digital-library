@@ -48,10 +48,19 @@ SOURCE_MANAGER = SourceManager(
         {"id": "illusia", "name": "Illusia", "base_url": illusia.SITE, "language": "pt-BR", "adapter_id": "illusia", "status": "ready", "capabilities": ["catalog", "chapters", "text", "comments", "download", "integrity"]},
     ),
 )
+# Todo adaptador instalado em sources/adapters aparece cadastrado e pronto para usar.
+SOURCE_MANAGER.sync_adapters([
+    {"id": a.source_id, "name": a.display_name, "base_url": a.base_url, "language": a.language,
+     "adapter_id": a.source_id, "status": "ready",
+     "capabilities": ["catalog", "chapters", "text" if a.content_kind == "text" else "images", "download"]}
+    for a in SOURCE_REGISTRY.all() if a.base_url])
 BASE = Path(__file__).resolve().parents[2]
 HTML = Path(__file__).resolve().parent / "static" / "index.html"
 LOGO = BASE / "mneme-logo.png"
 FAVICON = HTML.parent / "favicon.png"
+STATIC_ROOT = HTML.parent
+STATIC_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
+STATIC_RE = re.compile(r"^[a-z0-9_-]+\.(css|js)$")
 COVERS = core.ROOT / "covers"
 QUEUE_FILE = Path(getattr(core, "QUEUE_PATH", BASE / "fila_tarefas.json"))
 TOKEN = secrets.token_urlsafe(24)
@@ -59,9 +68,21 @@ MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
         ".webp": "image/webp", ".avif": "image/avif", ".gif": "image/gif"}
 CHAPTER_RE = re.compile(r"^\d{3}(_\d+)?$")
 IMAGE_RE = re.compile(r"^\d{4}\.(jpg|jpeg|png|webp|avif|gif)$", re.I)
-CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
-       "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://illusia.com.br https://cdn.lycantoons.com; "
-       "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+# CDNs de metadados compartilhados (não pertencem a uma fonte específica).
+SHARED_IMAGE_HOSTS = ("s4.anilist.co", "s3.anilist.co", "cdn.myanimelist.net")
+
+def _allowed_image_hosts():
+    """Hosts aprovados por adaptadores carregados + CDNs compartilhados."""
+    return set(SHARED_IMAGE_HOSTS) | set(SOURCE_REGISTRY.image_hosts)
+
+def _build_csp():
+    # Capas de qualquer fonte aparecem sem erro: imagens HTTPS são liberadas. Scripts e
+    # conexões continuam restritos ao próprio app, e o cache local usa só hosts declarados.
+    return ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
+            "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+
+CSP = _build_csp()
 WORKS = []
 META_FILE = core.ROOT / "mneme_metadados.json"
 META_LOCK = threading.Lock()
@@ -308,7 +329,8 @@ def _cache_cover(meta, work):
     url = str(meta.get("cover_url") or "")
     try:
         parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != "https" or parsed.hostname not in {"s4.anilist.co", "s3.anilist.co", "cdn.myanimelist.net", "illusia.com.br", "www.illusia.com.br"}:
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+                or parsed.port not in (None, 443) or parsed.hostname.casefold() not in _allowed_image_hosts()):
             return meta
         if parsed.hostname.endswith("illusia.com.br"):
             illusia.controller().ensure_allowed()
@@ -489,9 +511,11 @@ def state_snapshot():
     except Exception as e: block_info={"ativo":True,"reason":str(e)}
     sources={}
     for adapter in SOURCE_REGISTRY.all():
-        if not any(_adapter_for(o).source_id == adapter.source_id for o in WORKS):
-            continue
         try:
+            # Fontes sem obras só entram quando há bloqueio a mostrar (ex.: recusa durante uma pesquisa).
+            if (not any(_adapter_for(o).source_id == adapter.source_id for o in WORKS)
+                    and not _block_info(adapter.controller())["ativo"]):
+                continue
             sources[adapter.source_id] = {"nome": adapter.display_name,
                 "orcamento": adapter.budget().snapshot(),
                 "bloqueio": _block_info(adapter.controller())}
@@ -755,14 +779,14 @@ def _search_unified_catalog(query, source_filter="all"):
         raise ValueError("Digite pelo menos 2 caracteres para pesquisar.")
     needle = normalize_title(term)
     configs = {x["id"]: x for x in SOURCE_MANAGER.list_sources()}
-    if source_filter != "all" and source_filter not in configs:
+    if source_filter not in ("all", "local") and source_filter not in configs:
         raise ValueError("Filtro de fonte desconhecido.")
     local = []
     for idx, work in enumerate(WORKS):
         meta = _metadata_for(work)
         names = [work.get("nome", ""), meta.get("title", ""), meta.get("title_english", ""), meta.get("title_native", "")]
         work_source = str(work.get("fonte") or "lycantoons").casefold()
-        if (source_filter == "all" or work_source == source_filter) and any(needle in normalize_title(name) for name in names if name):
+        if (source_filter in ("all", "local") or work_source == source_filter) and any(needle in normalize_title(name) for name in names if name):
             adapter = SOURCE_REGISTRY.by_id(work_source)
             local.append({"index": idx, "mneme_id": work.get("mneme_id"), "title": meta.get("title") or work.get("nome", "Obra sem título"),
                           "source_id": work_source, "source_name": adapter.display_name,
@@ -865,6 +889,9 @@ class H(BaseHTTPRequestHandler):
                 qs=parse_qs(parsed.query); idx=int(qs.get("obra",["-1"])[0]); work=self._work(str(idx))
                 chapter_num=str(qs.get("numero",[""])[0]); return self._json(200,_reading_for(work).get("positions",{}).get(chapter_num,{}))
             if p==["logo.png"] and LOGO.is_file(): return self._send(200,LOGO.read_bytes(),"image/png","public, max-age=86400")
+            if len(p)==3 and p[0]=="static" and p[1] in ("css","js") and STATIC_RE.match(p[2]):
+                asset=STATIC_ROOT/p[1]/p[2]
+                if asset.is_file(): return self._send(200,asset.read_bytes(),STATIC_TYPES[asset.suffix],"no-cache")
             if p==["favicon.png"] and FAVICON.is_file(): return self._send(200,FAVICON.read_bytes(),"image/png","public, max-age=86400")
             if p==["api","fila"]:
                 data=_queue_data()
@@ -881,6 +908,7 @@ class H(BaseHTTPRequestHandler):
                 return self._json(200, state_snapshot())
             if p == ["api", "fontes"]:
                 return self._json(200, {"sources": SOURCE_MANAGER.list_sources(), "backups": SOURCE_MANAGER.backups(),
+                    "plugin_errors": PLUGIN_LOAD_REPORT["errors"],
                     "adapters": [{"id": a.source_id, "name": a.display_name, "catalog_search": a.supports_catalog_search} for a in SOURCE_REGISTRY.all()],
                     "execution_policy": {"engines": ["native", "playwright"], "playwright_headless": False, "playwright_visible": True, "fallback_default": True},
                     "plugin_report": PLUGIN_LOAD_REPORT})
