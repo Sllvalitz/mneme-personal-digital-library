@@ -92,6 +92,7 @@ PRIORITY = []
 JOBS = {}           # fonte -> download em andamento (um por fonte, fontes diferentes em paralelo)
 LAST = {}           # fonte -> último download terminado, para o log continuar visível
 HELD = set()        # fontes que pararam por limite, bloqueio ou cancelamento
+WAITING_STATUSES = {"pending", "interrupted", "paused_limit"}
 
 def _atomic_json(path, data):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
