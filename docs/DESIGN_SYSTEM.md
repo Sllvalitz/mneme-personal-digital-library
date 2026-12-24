@@ -14,7 +14,11 @@ sem Liquid Glass. O único blur é o do fundo derivado da capa na página da obr
 | `css/layout.css` | sidebar, barra superior, cabeçalho de página e barra de abas |
 | `css/pages.css` | telas |
 | `css/readers.css` | leitores e temas de leitura |
-| `js/app.js` | lógica da interface |
+| `js/core.js`, `js/router.js`, `js/shell.js` | base, rotas e estado |
+| `js/library.js`, `js/detail.js`, `js/downloads.js`, `js/integrity.js`, `js/explore.js`, `js/sources.js`, `js/settings.js` | uma tela por arquivo |
+| `js/reader*.js`, `js/comments.js`, `js/metadata.js` | leitor, comentários e metadados |
+| `js/actions.js`, `js/bindings.js` | diálogos, ações e botões gerais |
+| `js/app.js` | resultados das fontes e inicialização; carregado por último |
 
 Para mudar a identidade visual, comece por `tokens.css`.
 
