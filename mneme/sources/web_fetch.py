@@ -213,7 +213,9 @@ def _fetch_page_metadata(module, url, timeout=18):
     """Busca metadados canônicos da obra por HTTP convencional."""
     owner = module if hasattr(module, "requests") else getattr(module, "core", module)
     headers=getattr(owner, "HEADERS", {"User-Agent":"Mozilla/5.0 (compatible; Mneme/1.0)"})
-    response=owner.requests.get(url, headers=headers, timeout=timeout)
+    ctrl=module.controller() if hasattr(module, "controller") else getattr(module, "REQUEST_CONTROLLER", None)
+    request=lambda: owner.requests.get(url, headers=headers, timeout=timeout)
+    response=ctrl.execute("detalhe_obra", request) if ctrl is not None else request()
     if response.status_code in (403,429,503):
         raise RuntimeError(f"A fonte recusou a página da obra (HTTP {response.status_code}).")
     response.raise_for_status()

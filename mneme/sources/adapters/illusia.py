@@ -107,7 +107,6 @@ def _initialize():
         _STATE["ctrl"] = core.RequestController(
             min_interval_seconds=cfg["min_interval_seconds"],
             state_path=core.ROOT / "session_state_illusia.json",
-            randomize=True,
             retry_base_seconds=core.CONFIG["retry"]["base_delay_seconds"],
             retry_max_attempts=core.CONFIG["retry"]["max_attempts"],
             retry_max_delay_seconds=core.CONFIG["retry"]["max_delay_seconds"],
@@ -991,17 +990,20 @@ def _search_illusia(module, query, engine="native", fallback_playwright=True):
         if not any("/story/" in str(x.get("url") or "") for x in links) and fallback_playwright:
             html=_web._browser_html(module,base,{"s":query,"post_type":"fcn_story"})
             parser=_SearchHTMLParser(); parser.feed(html); parser.close(); links=parser.links
-    out=[]; seen=set()
+    found={}  # junta os links do mesmo card (imagem + título) antes de decidir buscar detalhes
     for item in links:
         url=urljoin(base,item.get("url") or "")
         parsed=urlparse(url); parts=[x for x in parsed.path.split("/") if x]
-        if parsed.hostname not in {"illusia.com.br","www.illusia.com.br"} or len(parts)<2 or parts[0]!="story": continue
-        canonical=f"https://illusia.com.br/story/{parts[1]}/"
-        if canonical in seen: continue
-        seen.add(canonical)
-        raw_title=item.get("text") or item.get("alt") or item.get("title")
-        title=_clean_catalog_title(raw_title); cover=item.get("image") or ""; description=""; age=False
-        if not title or not cover or re.search(r"\bcapa\s*$",str(raw_title or ""),re.I):
+        if parsed.hostname not in HOSTS or len(parts)<2 or parts[0]!="story": continue
+        card=found.setdefault(parts[1],{"title":"","cover":""})
+        for key in ("text","title","alt"):
+            card["title"]=card["title"] or _clean_catalog_title(item.get(key))
+        card["cover"]=card["cover"] or item.get("image") or ""
+    out=[]
+    for slug,card in found.items():
+        canonical=f"https://illusia.com.br/story/{slug}/"
+        title=card["title"]; cover=card["cover"]; description=""; age=False
+        if not title or not cover:
             try:
                 detail=_fetch_metadata_with_engine(module,canonical,engine,fallback_playwright)
                 title=detail.get("title") or title; cover=cover or detail.get("cover_url") or ""
