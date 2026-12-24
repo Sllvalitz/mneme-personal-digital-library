@@ -126,22 +126,14 @@
       <div class="stats" id="download-stats"></div>
       <div class="downloadgrid">
         <div class="card">
-          <div class="card-head"><div><h2>Download atual</h2><p>Uma operação por vez, respeitando limites e bloqueios.</p></div><span class="pill" id="download-state">Ocioso</span></div>
-          <div id="download-current" class="empty compact">Nenhum download em andamento.</div>
-          <div class="modalactions"><button id="download-cancel" class="danger" disabled>Cancelar download atual</button></div>
+          <div class="card-head"><div><h2>Em andamento</h2><p>Fontes diferentes baixam ao mesmo tempo; cada uma tem o próprio log.</p></div><button id="pause-all" hidden>Pausar todos</button></div>
+          <div id="download-jobs" class="job-list"><div class="empty compact">Nenhum download em andamento.</div></div>
         </div>
         <div class="card">
           <div class="card-head"><div><h2>Em fila</h2><p>Aguardando a vez ou paradas por falha ou bloqueio.</p></div></div>
           <div class="queue-actions" style="margin-bottom:var(--sp-3)"><button class="primary" id="queue-start"><svg class="icon sm" aria-hidden="true"><use href="#i-play"/></svg>Iniciar fila</button><button id="queue-retry">Repetir falhas</button><button id="queue-refresh">Atualizar</button><button class="danger" id="queue-clear">Limpar fila</button></div>
           <div id="queue-list" class="queue-list"><div class="empty compact">Carregando fila…</div></div>
         </div>
-      </div>
-      <div class="card">
-        <div class="loghead">
-          <div><h2>Atividade e registro da sessão</h2><p class="muted">Mensagens recentes do gerenciador e resultado do último download.</p></div>
-          <span class="muted" id="result"></span>
-        </div>
-        <pre id="log">Nenhum download nesta sessão.</pre>
       </div>
     </section>
 
@@ -211,11 +203,11 @@
       <details class="gsec" id="g-read"><summary><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>Leitura</summary><div class="gbody">
         <p>Abra capítulos baixados no leitor. As setas <code>←</code> e <code>→</code> navegam entre capítulos e <code>Esc</code> fecha o leitor. Toque ou clique no texto para ocultar as barras e ler sem distrações.</p>
         <ul>
-          <li><b>Novels:</b> o botão <b>Aa</b> ajusta tamanho da letra, espaçamento, largura da coluna, fonte e tema (escuro, preto, sépia e papel).</li>
+          <li><b>Novels:</b> o botão <b>Aa</b> ajusta letra, espaçamento, largura, fonte, tema (escuro, preto, sépia, papel e Kindle) e o formato <b>Livro aberto</b>. No modo paginado, vire a página com as setas, a roda do mouse, deslizando ou clicando nas laterais.</li>
           <li><b>Mangás e manhwas:</b> o próximo capítulo baixado continua logo abaixo, e cada capítulo é marcado como lido ao chegar no fim. O botão de ajustes controla a largura das páginas e o espaço entre elas.</li>
         </ul>
       </div></details>
-      <details class="gsec" id="g-down"><summary><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Downloads</summary><div class="gbody"><p>O botão de download de um capítulo baixa na hora e passa na frente de lotes. Intervalos e a obra inteira entram em <b>Em fila</b>, na aba Downloads, e começam quando você iniciar.</p></div></details>
+      <details class="gsec" id="g-down"><summary><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Downloads</summary><div class="gbody"><p>O botão de download de um capítulo baixa na hora e passa na frente de lotes. Intervalos e a obra inteira entram em <b>Em fila</b>, na aba Downloads, e começam quando você iniciar.</p><p>Fontes diferentes baixam ao mesmo tempo, e cada download pode ser pausado. As páginas são baixadas em ordem sorteada e as pausas variam até o limite configurado.</p></div></details>
     </div></section>
   </main>
 </div>

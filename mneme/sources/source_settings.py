@@ -14,15 +14,15 @@ MAXIMUM = 600.0
 FIELDS = {
     "lycantoons": [
         ("requests", "min_interval_seconds", "Espera entre acessos ao site", 5.0, 10.0,
-         "Tempo de espera antes de cada novo pedido ao site. Esperas curtas aumentam o risco de bloqueio."),
+         "Teto da espera antes de cada pedido; o valor real é sorteado entre a metade e este número."),
         ("download", "page_interval_seconds", "Pausa após cada página", 1.0, 2.0,
-         "Espera extra depois de baixar cada imagem."),
+         "Teto da pausa após cada imagem; o valor real é sorteado até este número."),
         ("download", "chapter_interval_seconds", "Pausa entre capítulos", 3.0, 5.0,
-         "Descanso entre um capítulo e outro, útil em downloads grandes."),
+         "Teto do descanso entre capítulos; o valor real é sorteado até este número."),
     ],
     "illusia": [
         ("illusia", "min_interval_seconds", "Espera entre acessos ao site", 3.0, 5.0,
-         "Tempo de espera antes de cada novo pedido ao site. Esperas curtas aumentam o risco de bloqueio."),
+         "Teto da espera antes de cada pedido; o valor real é sorteado entre a metade e este número."),
     ],
 }
 NAMES = {"lycantoons": "Lycan Toons", "illusia": "Illusia"}

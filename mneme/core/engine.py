@@ -12,6 +12,7 @@ from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from mneme.core.download_control import CancelSignal, checkpoint, page_order, pause_up_to, random_wait
 from mneme.core import layout
 layout.prepare_layout()
 
@@ -35,7 +36,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0")
 HEADERS = {"User-Agent": UA, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"}
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"}
-CANCEL_DOWNLOAD = threading.Event()
+CANCEL_DOWNLOAD = CancelSignal()
 
 
 class SiteBlockedError(RuntimeError):
@@ -110,11 +111,12 @@ class RequestController:
 
     RETRYABLE_HTTP_STATUSES = {500, 502, 504}
 
-    def __init__(self, min_interval_seconds=10.0, clock=None, sleeper=None, state_path=None,
+    def __init__(self, min_interval_seconds=10.0, clock=None, sleeper=None, state_path=None, randomize=False,
                  retry_base_seconds=5.0, retry_max_attempts=3, retry_max_delay_seconds=60.0):
         if min_interval_seconds < 0:
             raise ValueError("O intervalo mínimo não pode ser negativo.")
         self.min_interval_seconds = float(min_interval_seconds)
+        self.randomize = bool(randomize)
         self._clock = clock or time.monotonic
         self._sleep = sleeper or time.sleep
         self._last_request_at = None
@@ -196,7 +198,8 @@ class RequestController:
         self.ensure_allowed()
         now = self._clock()
         if self._last_request_at is not None:
-            remaining = self.min_interval_seconds - (now - self._last_request_at)
+            target = random_wait(self.min_interval_seconds, 0.5) if self.randomize else self.min_interval_seconds
+            remaining = target - (now - self._last_request_at)
             if remaining > 0:
                 self._sleep(remaining)
                 self.total_wait_seconds += remaining
@@ -509,6 +512,7 @@ DAILY_BUDGET = DailyChapterBudget(
     CONFIG["limits"]["rolling_window_chapter_limit"], CONFIG["limits"]["rolling_window_hours"],
 )
 REQUEST_CONTROLLER = RequestController(
+    randomize=True,
     min_interval_seconds=CONFIG["requests"]["min_interval_seconds"],
     state_path=ROOT / "session_state.json",
     retry_base_seconds=CONFIG["retry"]["base_delay_seconds"],
@@ -876,6 +880,22 @@ def append_record(folder_path, reg):
     with (folder_path / "manifesto.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(reg, ensure_ascii=False) + "\n")
 
+def _write_page_total(folder_path, total):
+    (folder_path / "paginas.json").write_text(json.dumps({"total": total}), encoding="utf-8")
+
+
+def chapter_pages(folder_path, expected=None):
+    """Total de páginas do capítulo e quais números não estão no disco."""
+    present = {int(f.stem) for f in folder_path.glob("[0-9][0-9][0-9][0-9].*")
+               if f.suffix.lower() in EXTS and f.stat().st_size > 0}
+    try:
+        expected = int(json.loads((folder_path / "paginas.json").read_text(encoding="utf-8"))["total"])
+    except (OSError, ValueError, KeyError, TypeError):
+        expected = expected if isinstance(expected, int) else None
+    total = max([expected or 0, *present])
+    return total, [i for i in range(1, total + 1) if i not in present]
+
+
 def filter_chapter_range(chapter_list, interval=None):
     """Filtra capítulos por intervalo inclusivo; None representa a obra inteira."""
     sorted_items = sorted(chapter_list, key=lambda c: float(c["numero"]))
@@ -925,7 +945,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
         total = len(caps); processed = 0; error_list = 0; stop_reason = "completed"
         panel = DownloadProgress()
         for pos, c in enumerate(caps, 1):
-            if CANCEL_DOWNLOAD.is_set():
+            if checkpoint():
                 stop_reason = "cancelled"
                 break
             n = number_key(c["numero"]); folder_path = root_dir / chapter_folder_name(n); folder_path.mkdir(parents=True, exist_ok=True)
@@ -966,8 +986,12 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                 print()
                 downloaded_count = 0
                 local_manifest = load_manifest_index(folder_path)
-                for i, url in enumerate(urls, 1):
-                    if CANCEL_DOWNLOAD.is_set():
+                _write_page_total(folder_path, len(urls))
+                failed_in_a_row = 0
+                # Ordem sorteada; o nome do arquivo (0001, 0002...) mantém a ordem de leitura.
+                for i in page_order(len(urls)):
+                    url = urls[i - 1]
+                    if checkpoint():
                         stop_reason = "cancelled"
                         break
                     is_valid, existing_file, reason_text = validate_page_file(folder_path, i, local_manifest)
@@ -982,38 +1006,49 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                     print()
                     start_page_status(i, len(urls))
                     try:
-                        if page is not None:
-                            response = controller.execute_with_retry("imagem_capitulo", lambda: page.goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-                            if response is None or response.status != 200:
-                                status = response.status if response else "sem resposta"
-                                raise RuntimeError(f"HTTP {status}: imagem não disponível.")
-                            ct = (response.headers.get("content-type") or "").lower(); body = response.body()
-                        else:
-                            response = controller.execute_with_retry("imagem_capitulo_http", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-                            if response.status_code in (403,429,503):
-                                controller.activate_block("imagem_capitulo_http", response.status_code, "A fonte recusou o acesso à imagem.")
-                                raise RuntimeError(f"HTTP {response.status_code}: acesso recusado.")
-                            response.raise_for_status(); ct=(response.headers.get("content-type") or "").lower(); body=response.content
-                        if not ct.startswith("image/"): raise RuntimeError(f"Resposta não é imagem ({ct}).")
-                        ext = detect_ext(body)
-                        if not ext or len(body) < 500: raise RuntimeError("Conteúdo recebido não passou na validação de imagem.")
-                    except Exception as image_exc:
-                        msg=str(image_exc).casefold()
-                        denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
-                        if engine != "native" or not fallback_playwright or denied: raise
-                        response=controller.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
-                        if response is None or response.status != 200: raise RuntimeError(f"HTTP {response.status if response else 'sem resposta'} no fallback de imagem.")
-                        ct=(response.headers.get("content-type") or "").lower(); body=response.body()
-                        if not ct.startswith("image/"): raise RuntimeError(f"Fallback não retornou imagem ({ct}).")
-                        ext = detect_ext(body)
-                        if not ext or len(body) < 500: raise RuntimeError("Imagem do fallback não passou na validação.")
-                    tmp = folder_path / f"{i:04d}.part"; destination = folder_path / f"{i:04d}{ext}"
-                    tmp.write_bytes(body); tmp.replace(destination)
-                    append_record(folder_path, {"pagina":i,"url_origem":url,"arquivo":destination.name,"bytes":len(body),"sha256":hashlib.sha256(body).hexdigest(),"coletado_em_utc":datetime.now(timezone.utc).isoformat(),"metodo_coleta":"Playwright/Microsoft Edge" if page is not None else "requests"})
-                    finish_page_status()
-                    downloaded_count += 1
-                    panel.page_completed(downloaded=True)
-                    pause(options["page_interval_seconds"])
+                        try:
+                            if page is not None:
+                                response = controller.execute_with_retry("imagem_capitulo", lambda: page.goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                                if response is None or response.status != 200:
+                                    status = response.status if response else "sem resposta"
+                                    raise RuntimeError(f"HTTP {status}: imagem não disponível.")
+                                ct = (response.headers.get("content-type") or "").lower(); body = response.body()
+                            else:
+                                response = controller.execute_with_retry("imagem_capitulo_http", lambda: requests.get(url, headers=HEADERS, timeout=CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                                if response.status_code in (403,429,503):
+                                    controller.activate_block("imagem_capitulo_http", response.status_code, "A fonte recusou o acesso à imagem.")
+                                    raise RuntimeError(f"HTTP {response.status_code}: acesso recusado.")
+                                response.raise_for_status(); ct=(response.headers.get("content-type") or "").lower(); body=response.content
+                            if not ct.startswith("image/"): raise RuntimeError(f"Resposta não é imagem ({ct}).")
+                            ext = detect_ext(body)
+                            if not ext or len(body) < 500: raise RuntimeError("Conteúdo recebido não passou na validação de imagem.")
+                        except Exception as image_exc:
+                            msg=str(image_exc).casefold()
+                            denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
+                            if engine != "native" or not fallback_playwright or denied: raise
+                            response=controller.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
+                            if response is None or response.status != 200: raise RuntimeError(f"HTTP {response.status if response else 'sem resposta'} no fallback de imagem.")
+                            ct=(response.headers.get("content-type") or "").lower(); body=response.body()
+                            if not ct.startswith("image/"): raise RuntimeError(f"Fallback não retornou imagem ({ct}).")
+                            ext = detect_ext(body)
+                            if not ext or len(body) < 500: raise RuntimeError("Imagem do fallback não passou na validação.")
+                        tmp = folder_path / f"{i:04d}.part"; destination = folder_path / f"{i:04d}{ext}"
+                        tmp.write_bytes(body); tmp.replace(destination)
+                        append_record(folder_path, {"pagina":i,"url_origem":url,"arquivo":destination.name,"bytes":len(body),"sha256":hashlib.sha256(body).hexdigest(),"coletado_em_utc":datetime.now(timezone.utc).isoformat(),"metodo_coleta":"Playwright/Microsoft Edge" if page is not None else "requests"})
+                        finish_page_status()
+                        downloaded_count += 1
+                        panel.page_completed(downloaded=True)
+                        failed_in_a_row = 0
+                    except Exception as page_exc:
+                        msg = str(page_exc).casefold()
+                        if isinstance(page_exc, (SiteBlockedError, PersistentBlockError)) or any(
+                                x in msg for x in ("http 403", "http 429", "http 503", "persistentblockerror", "siteblockederror")):
+                            raise
+                        failed_in_a_row += 1
+                        print(f"FALHOU ({page_exc})")
+                        if failed_in_a_row >= 5:
+                            raise RuntimeError(f"5 páginas seguidas falharam; capítulo interrompido. Última: {page_exc}")
+                    pause_up_to(options["page_interval_seconds"])
                 if stop_reason == "cancelled":
                     panel.interrupted("cancelado pelo operador")
                     break
@@ -1032,7 +1067,9 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                     log_event("warning", "chapter_incomplete", "Capítulo ficou incompleto", work_id=str(work.get("id", work.get("slug", "obra"))),
                               work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
                               pages_total=len(urls), pages_downloaded=downloaded_count)
-                processed += 1; pause(options["chapter_interval_seconds"])
+                processed += 1
+                if pos < total:
+                    pause_up_to(options["chapter_interval_seconds"])
             except Exception as e:
                 panel.interrupted("falha")
                 error_list += 1; print(f"  ERRO: {e}")

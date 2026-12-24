@@ -5,7 +5,6 @@
 Reaproveita mneme/core/engine.py sem alterá-lo: mesmos limites de consumo,
 mesmo bloqueio persistente e mesma validação de imagens. Não contorna bloqueios.
 """
-import contextlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import shutil
@@ -13,6 +12,7 @@ import tempfile
 import hashlib
 import hmac
 import io
+import sys
 import html
 import json
 import re
@@ -34,6 +34,7 @@ from mneme.core import engine as core
 from mneme.core import task_queue as q
 from mneme.sources.adapters import illusia
 from mneme.sources import build_registry
+from mneme.core import download_control
 from mneme.sources.manager import SourceManager
 from mneme.sources.discovery import inspect_source
 from mneme.sources.catalog import group_candidates, normalize_title
@@ -88,9 +89,9 @@ QUEUE_ENABLED = False
 # Cliques em "Baixar este capítulo": ids na ordem clicada. Fica só em memória,
 # então nada baixa sozinho depois de reiniciar o programa.
 PRIORITY = []
-RUNNING = None      # tarefa que o worker está executando agora
-PREEMPT_ID = None   # tarefa em lote pausada para dar lugar a um clique
-WAITING_STATUSES = {"pending", "interrupted", "paused_limit"}
+JOBS = {}           # fonte -> download em andamento (um por fonte, fontes diferentes em paralelo)
+LAST = {}           # fonte -> último download terminado, para o log continuar visível
+HELD = set()        # fontes que pararam por limite, bloqueio ou cancelamento
 
 def _atomic_json(path, data):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
@@ -373,7 +374,22 @@ class LogBuffer(io.TextIOBase):
             return self.rows[-60:], self.current.strip()
 
 
-DL = {"rodando": False, "obra": None, "resultado": None, "buf": LogBuffer()}
+_OUT = threading.local()
+
+
+class _StdoutRouter(io.TextIOBase):
+    """Manda o que cada thread de download imprime para o log da própria fonte."""
+    def __init__(self, original):
+        self.original = original
+
+    def write(self, text):
+        target = getattr(_OUT, "target", None) or self.original
+        return target.write(text) if target is not None else len(text)
+
+    def flush(self):
+        target = getattr(_OUT, "target", None) or self.original
+        if target is not None:
+            target.flush()
 
 
 def image_list(folder_path):
@@ -488,7 +504,7 @@ def state_snapshot():
             meta["category_label"]=_category_label(meta,ctype)
             u=_cover_url(i,meta)
             if u: meta["cover_local"]=u
-            works.append({"i":i,"id":str(o.get("id","")),"slug":o.get("slug"),"nome":o["nome"],
+            works.append({"i":i,"id":str(o.get("id","")),"slug":o.get("slug"),"nome":o["nome"],"url":o.get("url") or "",
               "total":len(caps),"ok":complete,"local":available,"lidos":len(read_set),"nao_lidos":max(0,available-len(read_available)),
               "disponiveis":available,"read_pct":round(100*len(read_available)/max(1,available)),
               "last_opened":rd.get("last_opened"),"last_read":rd.get("last_read"),"languages":sorted(languages),
@@ -515,83 +531,134 @@ def state_snapshot():
         except Exception as e:
             sources[adapter.source_id] = {"nome": adapter.display_name, "erro": str(e),
                 "bloqueio": {"ativo": True, "reason": str(e)}}
-    return {"obras":works,"orcamento":budget_info,"bloqueio":block_info,"rodando":DL["rodando"],"fila_ativa":_queue_active(),"fontes":sources}
+    return {"obras":works,"orcamento":budget_info,"bloqueio":block_info,"rodando":bool(JOBS),"fila_ativa":_queue_active(),"fontes":sources}
 
 
 def _queue_data():
     with QUEUE_LOCK: return q.load_queue(QUEUE_FILE,recover=False)
 
 def _queue_active():
-    return QUEUE_ENABLED or bool(PRIORITY)
+    return QUEUE_ENABLED or bool(PRIORITY) or bool(JOBS)
 
-def _next_task(data):
-    """Primeiro os capítulos clicados (na ordem); depois a fila, se iniciada."""
+def _task_source(task):
+    return str(task.get("source_id") or "lycantoons").casefold()
+
+def _source_name(source_id):
+    try: return SOURCE_REGISTRY.by_id(source_id).display_name
+    except LookupError: return source_id
+
+def _next_tasks(data):
+    """Tarefas que podem começar agora: no máximo uma por fonte, cliques primeiro."""
+    global QUEUE_ENABLED
     pending_list = q.pending_tasks_of(data)
     tasks_by_id = {t["id"]: t for t in pending_list}
-    while PRIORITY:
-        tid = PRIORITY.pop(0)
-        if tid in tasks_by_id:
-            return {**tasks_by_id[tid], "clicado": True}
+    PRIORITY[:] = [tid for tid in PRIORITY if tid in tasks_by_id]
+    busy, chosen = set(JOBS), []
+    for tid in list(PRIORITY):
+        source = _task_source(tasks_by_id[tid])
+        if source not in busy:
+            busy.add(source); PRIORITY.remove(tid); chosen.append({**tasks_by_id[tid], "clicado": True})
     if QUEUE_ENABLED:
-        if pending_list:
-            return pending_list[0]
-        globals()["QUEUE_ENABLED"] = False
-    return None
+        for task in pending_list:
+            source = _task_source(task)
+            if source not in busy and source not in HELD and task["id"] not in PRIORITY:
+                busy.add(source); chosen.append(task)
+        if not busy:
+            QUEUE_ENABLED = False
+    return chosen
 
-def _preempt(task_id):
+def _preempt(job):
     """Pede o cancelamento cooperativo até o download em lote parar."""
     def keep_preempting():
-        while PREEMPT_ID == task_id and RUNNING and RUNNING.get("id") == task_id:
-            core.CANCEL_DOWNLOAD.set()   # o adaptador limpa o sinal ao começar
+        while job["preempt"] and JOBS.get(job["source"]) is job:
+            job["control"].cancel.set()   # o adaptador limpa o sinal ao começar
             time.sleep(0.2)
     threading.Thread(target=keep_preempting, daemon=True).start()
 
+def _run_job(job):
+    task, work, source = job["task"], job["work"], job["source"]
+    download_control.bind(job["control"]); _OUT.target = job["buf"]
+    try:
+        if not work: result = {"status":"failed","reason":"obra_not_found"}
+        else:
+            interval = (task["start"],task["end"]) if task.get("mode")=="intervalo" else None
+            result = _run_download(work, interval)
+    except Exception as exc:
+        result = {"status":"failed","reason":f"{type(exc).__name__}: {exc}"}
+    finally:
+        _OUT.target = None; download_control.bind(None)
+    status = (result or {}).get("status","failed")
+    mapped = status if status in {"completed","failed","paused_limit","cancelled"} else ("interrupted" if status=="blocked" else "failed")
+    with QUEUE_LOCK:
+        preempted = job["preempt"] and mapped == "cancelled"
+        if preempted: mapped, result = "pending", None
+        rows, _ = job["buf"].snapshot()
+        LAST[source] = {"obra": job["obra"], "linhas": rows, "resultado": result}
+        try:
+            data=q.load_queue(QUEUE_FILE,recover=False); q.update_status(data,task["id"],mapped,result)
+            q.clear_finished(data); q.save_queue(QUEUE_FILE,data)
+            if mapped in {"paused_limit","interrupted","cancelled"}:
+                HELD.add(source)   # só esta fonte para; as outras continuam
+                others={t["id"] for t in data["tasks"] if _task_source(t)!=source}
+                PRIORITY[:]=[tid for tid in PRIORITY if tid in others]
+        finally:
+            job["preempt"] = False
+            JOBS.pop(source, None)
+    QUEUE_WAKE.set()
+
+def _start_job(data, task):
+    work = _work_for_task(task)
+    source = _task_source(task)
+    job = {"task": task, "work": work, "source": source, "preempt": False,
+           "obra": work["nome"] if work else task.get("work_name", "Obra"),
+           "control": download_control.DownloadControl(), "buf": LogBuffer()}
+    q.update_status(data,task["id"],"running"); q.save_queue(QUEUE_FILE,data)
+    JOBS[source] = job; LAST.pop(source, None)
+    if not isinstance(sys.stdout, _StdoutRouter):
+        sys.stdout = _StdoutRouter(sys.stdout)
+    threading.Thread(target=_run_job, args=(job,), daemon=True, name="mneme-download-"+source).start()
+
 def _queue_worker():
-    global RUNNING, PREEMPT_ID, QUEUE_ENABLED
+    """Distribui as tarefas; cada download roda na própria thread."""
+    global QUEUE_ENABLED
     while True:
-        task=None
         try:
             with QUEUE_LOCK:
                 data=q.load_queue(QUEUE_FILE,recover=False)
-                if not DL["rodando"]:
-                    task=_next_task(data)
-                    if task:
-                        q.update_status(data,task["id"],"running"); q.save_queue(QUEUE_FILE,data); RUNNING=task
-            if task:
-                work=_work_for_task(task)
-                if not work: result={"status":"failed","reason":"obra_not_found"}
-                else:
-                    interval=(task["start"],task["end"]) if task.get("mode")=="intervalo" else None
-                    DL.update(rodando=True,obra=work["nome"],resultado=None,buf=LogBuffer())
-                    try:
-                        with contextlib.redirect_stdout(DL["buf"]): result=_run_download(work,interval)
-                    except Exception as exc: result={"status":"failed","reason":f"{type(exc).__name__}: {exc}"}
-                    finally: DL["resultado"]=result; DL["rodando"]=False
-                status=(result or {}).get("status","failed")
-                mapped=status if status in {"completed","failed","paused_limit","cancelled"} else ("interrupted" if status=="blocked" else "failed")
-                with QUEUE_LOCK:
-                    is_paused = PREEMPT_ID == task["id"] and mapped == "cancelled"
-                    if is_paused: mapped="pending"; result=None
-                    PREEMPT_ID=None; RUNNING=None
-                    data=q.load_queue(QUEUE_FILE,recover=False); q.update_status(data,task["id"],mapped,result)
-                    q.clear_finished(data); q.save_queue(QUEUE_FILE,data)
-                    if mapped in {"paused_limit","interrupted","cancelled"}:
-                        QUEUE_ENABLED=False; PRIORITY.clear()
-            else:
-                QUEUE_WAKE.wait(1); QUEUE_WAKE.clear()
+                for task in _next_tasks(data):
+                    _start_job(data, task)
+            QUEUE_WAKE.wait(1); QUEUE_WAKE.clear()
         except Exception as exc:
-            DL["resultado"]={"status":"failed","reason":f"queue_error: {type(exc).__name__}: {exc}"}; DL["rodando"]=False
-            QUEUE_ENABLED=False; PRIORITY.clear(); RUNNING=None; PREEMPT_ID=None
-            try:
-                if task:
-                    with QUEUE_LOCK:
-                        data=q.load_queue(QUEUE_FILE,recover=False); q.update_status(data,task["id"],"failed",DL["resultado"]); q.save_queue(QUEUE_FILE,data)
-            except Exception: pass
+            LAST["fila"] = {"obra": "Fila", "linhas": [f"Erro na fila: {type(exc).__name__}: {exc}"],
+                            "resultado": {"status":"failed","reason":str(exc)}}
+            QUEUE_ENABLED=False; PRIORITY.clear()
             QUEUE_WAKE.wait(2); QUEUE_WAKE.clear()
+
+def _download_jobs():
+    jobs = []
+    with QUEUE_LOCK:
+        for source, job in JOBS.items():
+            rows, current = job["buf"].snapshot()
+            jobs.append({"fonte": source, "nome": _source_name(source), "obra": job["obra"], "rodando": True,
+                         "pausado": job["control"].paused.is_set(), "linhas": rows, "atual": current, "resultado": None})
+        for source, last in LAST.items():
+            if source not in JOBS:
+                jobs.append({"fonte": source, "nome": _source_name(source), "rodando": False, "pausado": False, "atual": "", **last})
+    return jobs
+
+def _jobs_for(source):
+    return [job for key, job in JOBS.items() if not source or key == source]
+
+def _pause_downloads(body):
+    with QUEUE_LOCK:
+        jobs = _jobs_for(str(body.get("fonte") or "").casefold())
+        if not jobs: return 400, {"erro": "Não há download ativo."}
+        for job in jobs:
+            (job["control"].paused.set if body.get("pausar") else job["control"].paused.clear)()
+    return 200, {"ok": True}
 
 def _download_now(body):
     """Baixa um capítulo já, sem exigir "Iniciar fila"."""
-    global PREEMPT_ID
     try:
         work=H._work(body.get("obra")); chapter_num=str(core.number_key(body.get("numero")))
         if chapter_num not in {str(core.number_key(c["numero"])) for c in core.load_chapters(work)}:
@@ -609,17 +676,21 @@ def _download_now(body):
         else: task=q.add_task(data,work,"intervalo",chapter_num,chapter_num)
         # Na lista, fica logo após o que está rodando e os cliques anteriores.
         tasks.remove(task)
-        front=set(PRIORITY) | ({RUNNING["id"]} if RUNNING else set())
+        source=_task_source(task); running=JOBS.get(source)
+        front=set(PRIORITY) | {j["task"]["id"] for j in JOBS.values()}
         pos=max((i+1 for i,t in enumerate(tasks) if t["id"] in front), default=0)
         tasks.insert(pos,task); q.save_queue(QUEUE_FILE,data)
+        ahead_count=sum(1 for t in tasks if t["id"] in PRIORITY and _task_source(t)==source)
         PRIORITY.append(task["id"])
-        ahead_count=len(PRIORITY)-1
-        if RUNNING and RUNNING.get("clicado"):
-            ahead_count+=1                      # outro clique: respeita a ordem
-        elif RUNNING and PREEMPT_ID!=RUNNING["id"]:
-            PREEMPT_ID=RUNNING["id"]; _preempt(PREEMPT_ID)   # lote cede a vez
+        paused=False
+        if running and running["control"].paused.is_set():
+            paused=True                          # respeita a pausa pedida
+        elif running and running["task"].get("clicado"):
+            ahead_count+=1                       # outro clique: respeita a ordem
+        elif running and not running["preempt"]:
+            running["preempt"]=True; _preempt(running)   # o lote desta fonte cede a vez
     _ensure_queue_worker(); QUEUE_WAKE.set()
-    return 200,{"ok":True,"na_frente":ahead_count}
+    return 200,{"ok":True,"na_frente":ahead_count,"pausado":paused}
 
 def _is_same_work(task, work):
     if str(task.get("source_id") or "lycantoons") != str(work.get("fonte") or "lycantoons"): return False
@@ -636,7 +707,7 @@ def _delete_chapter(body):
         cap=next((c for c in core.load_chapters(work) if str(core.number_key(c["numero"]))==chapter_num), None)
         if cap is None: raise ValueError("Capítulo não encontrado nesta obra.")
         with QUEUE_LOCK:
-            if RUNNING and _is_same_work(RUNNING,work) and _covers(RUNNING,chapter_num):
+            if any(_is_same_work(j["task"],work) and _covers(j["task"],chapter_num) for j in JOBS.values()):
                 return 409,{"erro":"Este capítulo está sendo baixado. Cancele o download ou aguarde terminar."}
             root_dir=core.work_root(work); folder_path=root_dir/core.chapter_folder_name(chapter_num)
             if folder_path.is_dir(): shutil.rmtree(folder_path)
@@ -658,7 +729,7 @@ def _delete_work(body):
         work=H._work(body.get("obra"))
         if body.get("confirmacao")!=work.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
         with QUEUE_LOCK:
-            if RUNNING and _is_same_work(RUNNING,work):
+            if any(_is_same_work(j["task"],work) for j in JOBS.values()):
                 return 409,{"erro":"Há um download desta obra em andamento. Cancele-o antes de apagar."}
             # Só apaga uma subpasta direta de data/obras que não pertença a outra obra.
             name_value=str(work.get("pasta") or "").strip(); folder_path=core.work_root(work)
@@ -906,15 +977,17 @@ class H(BaseHTTPRequestHandler):
                     "execution_policy": {"engines": ["native", "playwright"], "playwright_headless": False, "playwright_visible": True, "fallback_default": True},
                     "plugin_report": PLUGIN_LOAD_REPORT})
             if p == ["api", "download"]:
-                rows, current = DL["buf"].snapshot()
-                return self._json(200, {"rodando": DL["rodando"], "fila_ativa": _queue_active(), "obra": DL["obra"], "linhas": rows,
-                                        "atual": current, "resultado": DL["resultado"]})
+                return self._json(200, {"rodando": bool(JOBS), "fila_ativa": _queue_active(), "jobs": _download_jobs()})
             if len(p) == 3 and p[:2] == ["api", "metadados"]:
                 return self._json(200, _with_cover(_metadata_for(self._work(p[2])), int(p[2])))
             if len(p) == 3 and p[:2] == ["api", "obra"]:
                 return self._json(200, chapter_list(self._work(p[2])))
             if len(p) == 4 and p[:2] == ["api", "leitor"] and CHAPTER_RE.match(p[3]):
-                return self._json(200, {"arquivos": image_list(core.work_root(self._work(p[2])) / p[3])})
+                work = self._work(p[2]); folder_path = core.work_root(work) / p[3]
+                expected = next((c.get("pageCount") for c in core.load_chapters(work)
+                                 if core.chapter_folder_name(core.number_key(c["numero"])) == p[3]), None)
+                total, missing = core.chapter_pages(folder_path, expected) if folder_path.is_dir() else (0, [])
+                return self._json(200, {"arquivos": image_list(folder_path), "total": total, "ausentes": missing})
             if len(p) in (4, 5) and p[:2] == ["api", "novel"] and CHAPTER_RE.match(p[3]) and (len(p) == 4 or p[4] == "comentarios"):
                 work = self._work(p[2])
                 if _adapter_for(work).content_kind != "text": raise LookupError("Obra sem texto local.")
@@ -1033,7 +1106,11 @@ class H(BaseHTTPRequestHandler):
                 with QUEUE_LOCK:
                     data=q.load_queue(QUEUE_FILE,recover=False); pending_tasks=q.pending_tasks_of(data)
                     if not pending_tasks: raise ValueError("Não há tarefas pendentes para executar.")
-                    _task_controller(pending_tasks[0]).ensure_allowed()
+                    HELD.clear(); errors=[]
+                    for waiting in pending_tasks:
+                        try: _task_controller(waiting).ensure_allowed()
+                        except core.PersistentBlockError as exc: HELD.add(_task_source(waiting)); errors.append(exc)
+                    if all(_task_source(t) in HELD for t in pending_tasks): raise errors[0]
                     globals()["QUEUE_ENABLED"]=True
                 _ensure_queue_worker(); QUEUE_WAKE.set(); code,obj=200,{"ok":True}
             except Exception as e: code,obj=409,{"erro":str(e)}
@@ -1047,10 +1124,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/fila/cancelar-atual":
             try:
-                if not DL["rodando"]: raise ValueError("Não há download ativo.")
-                if not hasattr(core,"CANCEL_DOWNLOAD"): raise ValueError("O backend principal não oferece cancelamento cooperativo.")
-                globals()["PREEMPT_ID"]=None; core.CANCEL_DOWNLOAD.set(); code,obj=200,{"ok":True}
-            except Exception as e: code,obj=409,{"erro":str(e)}
+                with QUEUE_LOCK:
+                    jobs=_jobs_for(str(body.get("fonte") or "").casefold())
+                    if not jobs: raise ValueError("Não há download ativo.")
+                    for job in jobs:
+                        job["preempt"]=False; job["control"].cancel.set()
+                code,obj=200,{"ok":True}
+            except Exception as e: code,obj=400,{"erro":str(e)}
+        elif route == "/api/fila/pausar":
+            code,obj=_pause_downloads(body)
         elif route == "/api/fila/adicionar":
             code,obj=_add_queue_task(body)
         elif route == "/api/fila/baixar-agora":
@@ -1060,7 +1142,7 @@ class H(BaseHTTPRequestHandler):
                 with QUEUE_LOCK:
                     data=q.load_queue(QUEUE_FILE,recover=False)
                     before_state=len(data["tasks"]); data["tasks"]=[t for t in data["tasks"] if t["status"]=="running"]
-                    q.save_queue(QUEUE_FILE,data); PRIORITY.clear(); globals()["QUEUE_ENABLED"]=False; globals()["PREEMPT_ID"]=None
+                    q.save_queue(QUEUE_FILE,data); PRIORITY.clear(); globals()["QUEUE_ENABLED"]=False; HELD.clear(); LAST.clear()
                 code,obj=200,{"ok":True,"removidas":before_state-len(data["tasks"])}
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/capitulos/apagar":

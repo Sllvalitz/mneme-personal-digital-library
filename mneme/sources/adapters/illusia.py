@@ -107,6 +107,7 @@ def _initialize():
         _STATE["ctrl"] = core.RequestController(
             min_interval_seconds=cfg["min_interval_seconds"],
             state_path=core.ROOT / "session_state_illusia.json",
+            randomize=True,
             retry_base_seconds=core.CONFIG["retry"]["base_delay_seconds"],
             retry_max_attempts=core.CONFIG["retry"]["max_attempts"],
             retry_max_delay_seconds=core.CONFIG["retry"]["max_delay_seconds"],
@@ -866,7 +867,7 @@ def download_work(work, interval=None, engine="native", fallback_playwright=True
     stop_reason = "completed"
     try:
         for pos, c in enumerate(caps, 1):
-            if core.CANCEL_DOWNLOAD.is_set():
+            if core.checkpoint():
                 stop_reason = "cancelled"
                 break
             n = core.number_key(c["numero"])

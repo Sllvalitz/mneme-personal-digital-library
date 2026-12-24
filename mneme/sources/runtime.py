@@ -47,6 +47,7 @@ class SourceRuntime:
             self._controller = self.core.RequestController(
                 min_interval_seconds=self.settings()["min_interval_seconds"],
                 state_path=self.core.ROOT / f"session_state_{self.source_id}.json",
+                randomize=True,
                 retry_base_seconds=retry["base_delay_seconds"],
                 retry_max_attempts=retry["max_attempts"],
                 retry_max_delay_seconds=retry["max_delay_seconds"])
