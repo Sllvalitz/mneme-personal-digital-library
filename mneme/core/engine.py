@@ -567,7 +567,7 @@ class DownloadProgress:
     def _render(self):
         total = max(1, self.pages_total)
         filled = self.BAR * self.pages_done // total
-        line = f"   {'█' * filled}{'░' * (self.BAR - filled)}  {self.pages_done}/{self.pages_total}"
+        line = f"   {'━' * filled}{'─' * (self.BAR - filled)}  {self.pages_done}/{self.pages_total}"
         remaining = self.pages_total - self.pages_done
         if self.pages_downloaded and remaining > 0:
             eta = (self.clock() - self.chapter_started_at) / self.pages_downloaded * remaining
