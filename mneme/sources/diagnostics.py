@@ -353,7 +353,8 @@ def _section(label_text, url, html):
     title_text = "" if _is_forbidden(p.texts["title"]) else p.texts["title"]
     h1 = "" if _is_forbidden(p.texts["h1"]) else p.texts["h1"]
     report_url = "[endereço omitido]" if _is_forbidden(url) else url
-    rows = [f"## {label_text}", f"- URL: {report_url}", f"- Plataforma provável: {_platform(html, links if not p.image_list else links + [""] * 5)}",
+    platform_name = _platform(html, links if not p.image_list else links + [""] * 5)
+    rows = [f"## {label_text}", f"- URL: {report_url}", f"- Plataforma provável: {platform_name}",
               f"- title: {title_text}", f"- h1: {h1}",
               f"- Links: {len(links)}; prefixos mais comuns: {group_list.most_common(8)}",
               f"- Indícios de API: {api_calls}",
