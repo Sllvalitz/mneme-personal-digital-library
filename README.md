@@ -68,14 +68,15 @@ Há três níveis de exclusão, todos com confirmação. Vale atenção à difer
 ## Instalação
 
 <p align="justify">
-É preciso ter Windows 10 ou 11, Python 3.10 ou superior, Microsoft Edge e internet para consultar os sites. No PowerShell, rode:
+É preciso ter Windows 10 ou 11, Python 3.10 ou superior, Git, Microsoft Edge e internet para consultar os sites. No PowerShell, rode os comandos abaixo, que instalam o programa na sua pasta Documentos e já o iniciam:
 </p>
 
 ```powershell
+cd ([Environment]::GetFolderPath("MyDocuments"))
 git clone https://github.com/Sllvalitz/mneme-personal-digital-library
 cd mneme-personal-digital-library
 python -m pip install -r requirements.txt
-python -m mneme.web.server
+.\Iniciar_Mneme.bat
 ```
 
 <p align="justify">
