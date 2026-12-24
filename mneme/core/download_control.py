@@ -24,6 +24,17 @@ _LOCAL = threading.local()
 _DEFAULT = DownloadControl()
 
 
+def set_retry_listener(listener):
+    """Quem quer saber das novas tentativas do download desta thread (None desliga)."""
+    _LOCAL.on_retry = listener
+
+
+def notify_retry(attempt: int, maximum: int, delay: float):
+    listener = getattr(_LOCAL, "on_retry", None)
+    if listener:
+        listener(attempt, maximum, delay)
+
+
 def bind(control: DownloadControl | None):
     _LOCAL.control = control
 

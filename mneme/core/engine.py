@@ -12,7 +12,8 @@ from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from mneme.core.download_control import CancelSignal, checkpoint, page_order, pause_up_to, random_wait
+from mneme.core.download_control import (CancelSignal, checkpoint, notify_retry, page_order, pause_up_to,
+                                        random_wait, set_retry_listener)
 from mneme.core import layout
 layout.prepare_layout()
 
@@ -267,6 +268,7 @@ class RequestController:
                 if not retryable_exceptions or not isinstance(exc, retryable_exceptions) or attempt >= attempts_limit:
                     raise
                 delay = min(self.retry_max_delay_seconds, base * (2 ** (attempt - 1)))
+                notify_retry(attempt + 1, attempts_limit, delay)
                 self._sleep(delay)
                 self.total_wait_seconds += delay
                 self.retry_count += 1
@@ -283,6 +285,7 @@ class RequestController:
             retry_after = self._retry_after_seconds(response)
             exponential = min(self.retry_max_delay_seconds, base * (2 ** (attempt - 1)))
             delay = max(exponential, retry_after or 0.0)
+            notify_retry(attempt + 1, attempts_limit, delay)
             self._sleep(delay)
             self.total_wait_seconds += delay
             self.retry_count += 1
@@ -527,60 +530,68 @@ def pause(seconds):
     if seconds > 0:
         time.sleep(seconds)
 
-def start_page_status(index_number, total):
-    """Exibe a confirmação clássica antes de obter uma página no Edge."""
-    print(f"  Página {index_number}/{total}: obtendo no Edge...", end=" ", flush=True)
+def _short(exc):
+    """Primeira linha do erro, curta o bastante para caber no log."""
+    text = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    return text if len(text) <= 140 else text[:137] + "..."
 
-def finish_page_status():
-    """Fecha a linha clássica de confirmação após validar e salvar a imagem."""
-    print("OK", flush=True)
+
+def _spoken_duration(seconds):
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min {secs} s" if minutes else f"{secs} s"
+
+
 class DownloadProgress:
-    """Painel textual compacto; ETA limitado às páginas conhecidas do capítulo atual."""
+    """Log do download: uma barra que se atualiza no lugar e linhas só para o que importa."""
+    BAR = 20
+
     def __init__(self, output=None, clock=None):
         self.output = output or sys.stdout
         self.clock = clock or time.monotonic
         self.started_at = self.clock()
         self.chapter_started_at = None
-        self.chapter_index = 0
-        self.chapter_total = 0
         self.chapter_number = "-"
-        self.pages_total = 0
-        self.pages_done = 0
-        self.pages_downloaded = 0
+        self.pages_total = self.pages_done = self.pages_downloaded = 0
         self.session_pages_downloaded = 0
-        self.last_line_length = 0
-        self.budget_label = "limites indisponíveis"
+        self.live = ""
 
-    @staticmethod
-    def _duration(seconds):
-        seconds = max(0, int(seconds))
-        hours, removed_count = divmod(seconds, 3600)
-        minutes, secs = divmod(removed_count, 60)
-        return f"{hours:02d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
+    def _clear(self):
+        if self.live:
+            self.output.write("\r" + " " * len(self.live) + "\r")
+            self.live = ""
 
-    def _render(self, state="baixando"):
-        now = self.clock()
-        elapsed = max(0.0, now - self.started_at)
-        rate = self.session_pages_downloaded / elapsed if elapsed > 0 else 0.0
-        remaining = max(0, self.pages_total - self.pages_done)
-        chapter_elapsed = max(0.001, now - self.chapter_started_at) if self.chapter_started_at is not None else 0.001
-        page_rate = self.pages_downloaded / chapter_elapsed
-        eta = self._duration(remaining / page_rate) if page_rate > 0 and remaining > 0 else (
-            "00:00" if remaining == 0 and self.pages_total else "calculando")
-        line = (f"[{self.chapter_index}/{self.chapter_total}] Cap. {self.chapter_number} | "
-                f"Páginas {self.pages_done}/{self.pages_total} | Velocidade {rate * 60:.1f} pág/min | "
-                f"Decorrido {self._duration(elapsed)} | ETA capítulo {eta} | {state} | {self.budget_label}")
-        width = min(180, max(80, self.last_line_length, len(line)))
-        self.output.write("\r" + line[:180].ljust(width))
+    def _render(self):
+        total = max(1, self.pages_total)
+        filled = self.BAR * self.pages_done // total
+        line = f"   {'█' * filled}{'░' * (self.BAR - filled)}  {self.pages_done}/{self.pages_total}"
+        remaining = self.pages_total - self.pages_done
+        if self.pages_downloaded and remaining > 0:
+            eta = (self.clock() - self.chapter_started_at) / self.pages_downloaded * remaining
+            line += f" · faltam ~{max(1, round(eta / 60))} min" if eta >= 60 else " · falta menos de 1 min"
+        self.output.write("\r" + line.ljust(len(self.live)))
         self.output.flush()
-        self.last_line_length = width
+        self.live = line
+
+    def log(self, message):
+        """Escreve uma linha própria sem embaralhar a barra."""
+        self._clear()
+        self.output.write(message + "\n")
+        if self.chapter_started_at is not None:
+            self._render()
+        self.output.flush()
 
     def start_chapter(self, index, total, number, pages_total, budget):
-        self.chapter_started_at = self.clock()
-        self.chapter_index, self.chapter_total = index, total
+        self.chapter_started_at = None
         self.chapter_number = str(number)
         self.pages_total, self.pages_done, self.pages_downloaded = pages_total, 0, 0
-        self.budget_label = f"dia {budget['used']}/{budget['limit']} | 6h {budget['window_used']}/{budget['window_limit']}"
+        self.log(f"── Capítulo {number} ({index} de {total}) · {pages_total} páginas ──")
+        self.log(f"   Cota: {budget['used']}/{budget['limit']} capítulos hoje · "
+                 f"{budget['window_used']}/{budget['window_limit']} na janela de {budget.get('window_hours', 6):g} h")
+        self.chapter_started_at = self.clock()
         self._render()
 
     def page_completed(self, downloaded=True):
@@ -590,16 +601,21 @@ class DownloadProgress:
             self.session_pages_downloaded += 1
         self._render()
 
-    def chapter_finished(self, state="concluído"):
-        self._render(state)
-        self.output.write("\n")
-        self.output.flush()
+    def chapter_finished(self, missing=()):
+        elapsed = _spoken_duration(self.clock() - self.chapter_started_at)
+        self.close_chapter()
+        total = self.pages_total
+        if not missing:
+            self.log(f"✓ Capítulo {self.chapter_number} completo · {total}/{total} páginas · {elapsed}")
+            return
+        shown = ", ".join(map(str, missing[:15])) + ("..." if len(missing) > 15 else "")
+        self.log(f"⚠ Capítulo {self.chapter_number} incompleto · {total - len(missing)}/{total} páginas · "
+                 f"{'falta a' if len(missing) == 1 else 'faltam as'} {shown}")
 
-    def interrupted(self, state="interrompido"):
-        if self.chapter_started_at is not None:
-            self._render(state)
-            self.output.write("\n")
-            self.output.flush()
+    def close_chapter(self):
+        """Remove a barra quando o capítulo acaba, falha ou é cancelado."""
+        self._clear()
+        self.chapter_started_at = None
 
 
 def number_key(n):
@@ -907,6 +923,19 @@ def filter_chapter_range(chapter_list, interval=None):
     return [c for c in sorted_items if start_value <= float(c["numero"]) <= end]
 
 
+def _window_limit_message(quota):
+    """Diz a partir de que horas a janela móvel libera um novo capítulo."""
+    message = f"⏸ Limite da janela de {quota.window_hours:g} h atingido ({quota.rolling_limit} capítulos)."
+    try:
+        now = quota._current()
+        oldest = min(datetime.fromisoformat(e["at"]) for e in quota._current_data(now)["events"])
+        free = (oldest + timedelta(hours=quota.window_hours, minutes=1)).astimezone()
+        day = "" if free.date() == now.date() else " de amanhã"
+        return f"{message} Retome a fila depois das {free:%H:%M}{day}."
+    except Exception:
+        return message + " Retome a fila mais tarde."
+
+
 def download_work(work, interval=None, engine="playwright", fallback_playwright=True, pages_provider=None,
                   controller=None, quota=None, options=None):
     """Baixa os capítulos de uma obra em imagens.
@@ -921,14 +950,15 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
     options = options or CONFIG["download"]
     CANCEL_DOWNLOAD.clear()
     if (engine == "playwright" or fallback_playwright) and sync_playwright is None:
-        print("Playwright não instalado. Execute: python -m pip install playwright")
+        print("✗ Playwright não instalado. Rode: python -m pip install playwright")
         if engine == "playwright": return {"status": "failed", "reason": "playwright_unavailable"}
         fallback_playwright = False
     caps = filter_chapter_range(load_chapters(work), interval); root_dir = work_root(work)
     if not caps:
-            print("Nenhum capítulo encontrado no intervalo informado.")
+            print("✗ Nenhum capítulo no intervalo informado.")
             return {"status": "failed", "reason": "empty_interval", "chapters": 0}
-    print(f"\nPreparando Edge para: {work['nome']}")
+    first, last = number_key(caps[0]["numero"]), number_key(caps[-1]["numero"])
+    print(f"▶ {work['nome']} · " + (f"capítulo {first}" if first == last else f"capítulos {first} a {last}"))
     log_event("info", "download_session_started", "Sessão de download iniciada",
               work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"), operation="download")
     manager = pw = browser = page = None
@@ -944,6 +974,14 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
         if engine == "playwright": ensure_browser()
         total = len(caps); processed = 0; error_list = 0; stop_reason = "completed"
         panel = DownloadProgress()
+        set_retry_listener(lambda attempt, maximum, delay: panel.log(
+            f"↻ Falha temporária, tentativa {attempt} de {maximum} em {delay:g} s"))
+        skipped = 0; incomplete = []; failed = []
+        def report_skipped():
+            nonlocal skipped
+            if skipped:
+                panel.log(f"↷ {skipped} capítulo(s) já baixado(s), pulado(s)")
+                skipped = 0
         for pos, c in enumerate(caps, 1):
             if checkpoint():
                 stop_reason = "cancelled"
@@ -955,25 +993,27 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                 try: expected_local = len(json.loads(local_cache.read_text(encoding="utf-8-sig")).get("pages", []))
                 except Exception: expected_local = None
             if (folder_path / ".ok").exists() and expected_local and is_chapter_complete(folder_path, int(expected_local)):
+                skipped += 1
                 continue
+            report_skipped()
             if (folder_path / ".ok").exists():
                 (folder_path / ".ok").unlink(missing_ok=True)
             try:
                 budget = quota.reserve(work.get("id", work.get("slug", "obra")), c["id"])
             except DailyLimitReached as e:
-                print(f"\nLIMITE DIÁRIO: {e}")
+                panel.log(f"⏸ Limite diário atingido ({quota.daily_limit} capítulos). Retome a fila amanhã.")
                 stop_reason = "paused_limit"
                 break
             except RollingWindowLimitReached as e:
-                print(f"\nLIMITE DA JANELA MÓVEL: {e}")
+                panel.log(_window_limit_message(quota))
                 stop_reason = "paused_limit"
                 break
             log_event("info", "chapter_started", "Processamento do capítulo iniciado",
                       work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"),
                       chapter_id=str(c["id"]), chapter_number=str(n), daily_used=budget["used"],
                       daily_limit=budget["limit"], window_used=budget["window_used"], window_limit=budget["window_limit"])
-            print(f"\n[{pos}/{total}] Capítulo {n} — consultando páginas... "
-                  f"(dia: {budget['used']}/{budget['limit']} | 6h: {budget['window_used']}/{budget['window_limit']})")
+            panel.log(f"── Capítulo {n} ({pos} de {total}) · consultando páginas…")
+            listed = False
             try:
                 try:
                     urls = pages_provider(c, root_dir, page if engine == "playwright" else None)
@@ -982,12 +1022,15 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                     denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
                     if engine != "native" or not fallback_playwright or denied: raise
                     urls = pages_provider(c, root_dir, ensure_browser())
+                listed = True
                 panel.start_chapter(pos, total, n, len(urls), budget)
-                print()
                 downloaded_count = 0
                 local_manifest = load_manifest_index(folder_path)
                 _write_page_total(folder_path, len(urls))
                 failed_in_a_row = 0
+                saved = sum(validate_page_file(folder_path, i, local_manifest)[0] for i in range(1, len(urls) + 1))
+                if 0 < saved < len(urls):
+                    panel.log(f"↷ {saved} página(s) já salva(s), faltam {len(urls) - saved}")
                 # Ordem sorteada; o nome do arquivo (0001, 0002...) mantém a ordem de leitura.
                 for i in page_order(len(urls)):
                     url = urls[i - 1]
@@ -1002,9 +1045,8 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                         panel.page_completed(downloaded=False)
                         continue
                     if existing_file is not None:
+                        panel.log(f"⚠ Página {i} salva está inválida, baixando de novo")
                         _move_to_quarantine(existing_file, folder_path)
-                    print()
-                    start_page_status(i, len(urls))
                     try:
                         try:
                             if page is not None:
@@ -1026,6 +1068,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                             msg=str(image_exc).casefold()
                             denied=any(x in msg for x in ("http 403","http 429","http 503","persistentblockerror","siteblockederror"))
                             if engine != "native" or not fallback_playwright or denied: raise
+                            panel.log(f"↻ Página {i}: download direto falhou, tentando pelo Edge")
                             response=controller.execute_with_retry("imagem_capitulo_browser_fallback", lambda: ensure_browser().goto(url, wait_until="domcontentloaded", timeout=CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=RETRYABLE_NETWORK_ERRORS)
                             if response is None or response.status != 200: raise RuntimeError(f"HTTP {response.status if response else 'sem resposta'} no fallback de imagem.")
                             ct=(response.headers.get("content-type") or "").lower(); body=response.body()
@@ -1035,7 +1078,6 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                         tmp = folder_path / f"{i:04d}.part"; destination = folder_path / f"{i:04d}{ext}"
                         tmp.write_bytes(body); tmp.replace(destination)
                         append_record(folder_path, {"pagina":i,"url_origem":url,"arquivo":destination.name,"bytes":len(body),"sha256":hashlib.sha256(body).hexdigest(),"coletado_em_utc":datetime.now(timezone.utc).isoformat(),"metodo_coleta":"Playwright/Microsoft Edge" if page is not None else "requests"})
-                        finish_page_status()
                         downloaded_count += 1
                         panel.page_completed(downloaded=True)
                         failed_in_a_row = 0
@@ -1045,25 +1087,23 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                                 x in msg for x in ("http 403", "http 429", "http 503", "persistentblockerror", "siteblockederror")):
                             raise
                         failed_in_a_row += 1
-                        print(f"FALHOU ({page_exc})")
+                        panel.log(f"✗ Página {i} não baixada: {_short(page_exc)}")
                         if failed_in_a_row >= 5:
-                            raise RuntimeError(f"5 páginas seguidas falharam; capítulo interrompido. Última: {page_exc}")
+                            raise RuntimeError(f"5 páginas seguidas falharam. Última: {_short(page_exc)}")
                     pause_up_to(options["page_interval_seconds"])
                 if stop_reason == "cancelled":
-                    panel.interrupted("cancelado pelo operador")
+                    panel.close_chapter()
                     break
                 updated_manifest = load_manifest_index(folder_path)
                 missing_count = [i for i in range(1, len(urls)+1)
                           if not validate_page_file(folder_path, i, updated_manifest)[0]]
                 if not missing_count:
-                    (folder_path / ".ok").touch(); panel.chapter_finished("concluído")
-                    print(f"  CONCLUÍDO: {len(urls)} páginas.")
+                    (folder_path / ".ok").touch(); panel.chapter_finished()
                     log_event("info", "chapter_completed", "Capítulo concluído", work_id=str(work.get("id", work.get("slug", "obra"))),
                               work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
                               pages_total=len(urls), pages_downloaded=downloaded_count)
                 else:
-                    panel.chapter_finished(f"incompleto: {len(missing_count)} faltantes")
-                    print(f"  INCOMPLETO: faltam {len(missing_count)} páginas.")
+                    panel.chapter_finished(missing_count); incomplete.append(n)
                     log_event("warning", "chapter_incomplete", "Capítulo ficou incompleto", work_id=str(work.get("id", work.get("slug", "obra"))),
                               work_name=work.get("nome"), chapter_id=str(c["id"]), chapter_number=str(n),
                               pages_total=len(urls), pages_downloaded=downloaded_count)
@@ -1071,25 +1111,30 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                 if pos < total:
                     pause_up_to(options["chapter_interval_seconds"])
             except Exception as e:
-                panel.interrupted("falha")
-                error_list += 1; print(f"  ERRO: {e}")
+                panel.close_chapter()
+                error_list += 1; failed.append(n)
+                panel.log(f"✗ Capítulo {n} interrompido: {_short(e)}" if listed
+                          else f"✗ Capítulo {n}: não foi possível obter a lista de páginas ({_short(e)})")
                 log_event("error", "chapter_failed", "Falha no processamento do capítulo",
                           work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"),
                           chapter_id=str(c.get("id", "")), chapter_number=str(n), error_type=type(e).__name__)
                 with (root_dir / "falhas.txt").open("a", encoding="utf-8") as f: f.write(f"Capítulo {n}: {e}\n")
                 if isinstance(e, (SiteBlockedError, PersistentBlockError)) or "HTTP 403" in str(e) or "HTTP 429" in str(e) or "HTTP 503" in str(e) or "Content-Type" in str(e):
-                    print("\nAcesso recusado ou bloqueio persistente. Para evitar novas requisições, o download foi encerrado.")
+                    panel.log("⛔ O site recusou o acesso. Download encerrado. Espere, confira o site no navegador "
+                              "e só então libere o bloqueio.")
                     stop_reason = "blocked"
                     break
-        print(f"\nSessão encerrada. Capítulos tentados: {processed}; falhas: {error_list}; "
-              f"páginas baixadas: {panel.session_pages_downloaded}; "
-              f"tempo total: {panel._duration(time.monotonic() - panel.started_at)}.")
-        log_event("info", "download_session_finished", "Sessão de download encerrada",
-                  work_id=str(work.get("id", work.get("slug", "obra"))), work_name=work.get("nome"),
-                  operation="download", attempt=processed, error_type="none" if error_list == 0 else "chapter_errors")
+        report_skipped()
+        panel.log(f"── Sessão encerrada em {_spoken_duration(time.monotonic() - panel.started_at)} ──")
+        panel.log(f"   Capítulos: {processed - len(incomplete)} completo(s) · {len(incomplete)} incompleto(s) · "
+                  f"{len(failed)} com erro")
+        panel.log(f"   Páginas baixadas: {panel.session_pages_downloaded}")
+        if incomplete or failed:
+            panel.log("   Pendências: " + ", ".join(f"cap. {x}" for x in incomplete + failed))
         status_final = stop_reason if stop_reason != "completed" else ("failed" if error_list else "completed")
         return {"status": status_final, "chapters": processed, "errors": error_list, "pages_downloaded": panel.session_pages_downloaded}
     finally:
+        set_retry_listener(None)
         try:
             if browser is not None: browser.close()
         finally:
