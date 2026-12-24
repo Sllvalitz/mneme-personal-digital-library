@@ -1,0 +1,37 @@
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Instala as dependências
+        run: python -m pip install -r requirements.txt pyflakes==3.4.0
+      - name: Roda os testes
+        run: python -m unittest discover -s tests -v
+      - name: Procura nomes indefinidos
+        shell: bash
+        run: |
+          saida=$(python -m pyflakes mneme 2>&1) || true
+          echo "$saida"
+          if echo "$saida" | grep -E "undefined name|may be undefined|syntax|invalid|No module named|Traceback"; then
+            exit 1
+          fi
