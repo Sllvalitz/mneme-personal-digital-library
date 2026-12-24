@@ -9,10 +9,9 @@
 .icon.sm{width:16px;height:16px}
 .icon.lg{width:24px;height:24px}
 .icon.xl{width:32px;height:32px}
-.icon-fill{fill:currentColor;stroke:none}
 
 /* ---------- Botões ---------- */
-button,.btn{font:inherit;color:var(--c-text);cursor:pointer;
+button{font:inherit;color:var(--c-text);cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);
   min-height:var(--h-control);padding:0 var(--sp-4);
   background:var(--c-surface-2);border:1px solid var(--c-separator-strong);border-radius:var(--r-sm);
@@ -38,7 +37,6 @@ button.danger:hover:not(:disabled){background:var(--c-bad-tint);border-color:rgb
 .iconbtn{width:var(--h-control);min-width:var(--h-control);padding:0}
 .iconbtn.lg{width:var(--h-control-lg);min-width:var(--h-control-lg);min-height:var(--h-control-lg)}
 .btn-lg{min-height:var(--h-control-lg);padding:0 var(--sp-5);font-size:var(--fs-body);border-radius:var(--r-md)}
-.ghostbtn{background:var(--c-surface-2)}
 
 /* ---------- Campos ---------- */
 input,select,textarea{font:inherit;color:var(--c-text);min-width:0;min-height:var(--h-control);
@@ -85,9 +83,9 @@ select option{background:var(--c-surface-2);color:var(--c-text)}
 /* ---------- Card / seção ---------- */
 .card,.section{background:var(--c-surface-1);border:1px solid var(--c-separator);border-radius:var(--r-lg);padding:var(--sp-5) var(--sp-6)}
 .card+.card,.section+.section,.stats+.section{margin-top:var(--sp-4)}
-.card-head,.sectionhead{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);margin-bottom:var(--sp-4)}
-.card-head h2,.sectionhead h2{font-size:var(--fs-headline);font-weight:var(--fw-semibold)}
-.card-head p,.sectionhead p{color:var(--c-text-3);font-size:var(--fs-footnote);margin-top:2px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);margin-bottom:var(--sp-4)}
+.card-head h2{font-size:var(--fs-headline);font-weight:var(--fw-semibold)}
+.card-head p{color:var(--c-text-3);font-size:var(--fs-footnote);margin-top:2px}
 @media(max-width:700px){.card,.section{padding:var(--sp-4);border-radius:var(--r-md)}}
 
 /* Métricas */

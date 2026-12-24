@@ -4,10 +4,9 @@ const TOKEN=document.querySelector('meta[name="mneme-token"]').content,$=s=>docu
 const SVGNS="http://www.w3.org/2000/svg";
 function ic(name,cls){const s=document.createElementNS(SVGNS,"svg");s.setAttribute("class","icon"+(cls?" "+cls:""));s.setAttribute("aria-hidden","true");const u=document.createElementNS(SVGNS,"use");u.setAttribute("href","#i-"+name);s.append(u);return s}
 function emptyState(icon,title,text,...actions){return el("div",{class:"empty"},el("div",{class:"empty-icon"},ic(icon,"lg")),el("h3",{},title),text?el("p",{},text):null,actions.length?el("div",{class:"empty-actions"},...actions):null)}
-function statusTone(s){const k=String(s||"").toLowerCase();return/conclu|complet|finish/.test(k)?"ok":/andamento|ongoing|releas|public/.test(k)?"info":/hiat|paus/.test(k)?"warn":/cancel|drop/.test(k)?"bad":""}
 async function api(path,body){const opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)};const r=await fetch(path,opt);let d={};try{d=await r.json()}catch(_){}if(!r.ok){const e=new Error(d.erro||("Erro HTTP "+r.status));e.detalhe=d.detalhe;throw e}return d}
 
-let state=null,selected=null,chapters=[],metadata=null,viewMode="grid",page="library",filter="all",sort="name",readerIndex=-1,pollTimer=null,toastTimer=null,categoryFilter="all";
+let state=null,selected=null,chapters=[],metadata=null,viewMode="grid",page="library",sort="name",readerIndex=-1,pollTimer=null,toastTimer=null,categoryFilter="all";
 const mqMobile=window.matchMedia?window.matchMedia("(max-width:700px)"): {matches:false,addEventListener(){}};
 const CH_PAGE=100,SRC_LABEL={illusia:"Illusia",lycantoons:"LycanToons",orangemanga:"OrangeManga"};
 
