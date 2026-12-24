@@ -51,10 +51,9 @@ body[data-page="library"] .libtools{display:flex;margin-left:auto;align-items:ce
 .libtools select{min-width:220px}
 
 /* ---------- Cabeçalho de página ---------- */
-.page-header,.pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-5);margin-bottom:var(--sp-5)}
-.page-header h1,.pagehead h1{font-size:var(--fs-large);font-weight:var(--fw-bold);margin:var(--sp-1) 0}
-.page-header p,.pagehead p{color:var(--c-text-3);font-size:var(--fs-body)}
-.page-actions,.headactions{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center}
+.page-header{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-5);margin-bottom:var(--sp-5)}
+.page-header h1{font-size:var(--fs-large);font-weight:var(--fw-bold);margin:var(--sp-1) 0}
+.page-header p{color:var(--c-text-3);font-size:var(--fs-body)}
 
 /* ---------- Barra de abas (celular/tablet) ---------- */
 .tabbar{display:none}
@@ -102,7 +101,6 @@ body[data-page="library"] .libtools{display:flex;margin-left:auto;align-items:ce
   .libtools select{flex:1;min-width:0;min-height:var(--h-control-lg)}
   .libtools .viewswitch{display:none}
   .libtools #add-work-open{min-height:var(--h-control-lg);padding:0 var(--sp-3)}
-  .page-header h1,.pagehead h1{font-size:var(--fs-title1)}
-  .page-header,.pagehead{align-items:flex-start;flex-direction:column;gap:var(--sp-3)}
-  .headactions button{min-height:var(--h-control-lg)}
+  .page-header h1{font-size:var(--fs-title1)}
+  .page-header{align-items:flex-start;flex-direction:column;gap:var(--sp-3)}
 }

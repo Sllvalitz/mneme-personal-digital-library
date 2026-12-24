@@ -28,8 +28,6 @@ function renderState(){
   const errBadge=$("#nav-err-badge");
   if(errBadge){errBadge.hidden=!errCount;errBadge.textContent=fmt(errCount)}
   if(b.ativo)$("#blocktext").textContent=(blocks.length>1?"("+blocks.length+" fontes bloqueadas) ":"")+(b.nome?b.nome+" — ":"")+[b.http_status?"HTTP "+b.http_status:null,b.blocked_at_utc?"desde "+new Date(b.blocked_at_utc).toLocaleString("pt-BR"):null,b.reason].filter(Boolean).join(" · ");
-  const total=obs.reduce((a,o)=>a+(o.total||0),0),local=obs.reduce((a,o)=>a+(o.local??o.ok??0),0);
-  const stBox=$("#stats");if(stBox)stBox.replaceChildren(stat("Obras",fmt(obs.length),"no catálogo"),stat("Capítulos locais",fmt(local),"com conteúdo salvo"),stat("Capítulos no catálogo",fmt(total),"total conhecido"),stat("Pendências",fmt(Math.max(0,total-local)),"sem cópia local"));
   renderLibrary();
   const _s=detailSignature();
   if(selected!==null&&page==="detail"&&_s!==detailSig){detailSig=_s;refreshDetailChapters()}

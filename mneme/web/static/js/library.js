@@ -43,9 +43,6 @@ function filteredWorks(){
     }
     return true;
   });
-  if(filter==="complete")arr=arr.filter(o=>o.total>0&&o.ok>=o.total);
-  if(filter==="progress")arr=arr.filter(o=>o.lidos>0&&o.lidos<(o.disponiveis||o.total));
-  if(filter==="error")arr=arr.filter(o=>o.erro);
   if(sort==="added")arr.sort((a,b)=>b.i-a.i);
   else if(sort==="read")arr.sort((a,b)=>(b.lidos||0)-(a.lidos||0));
   else if(sort==="chapters")arr.sort((a,b)=>(b.total||0)-(a.total||0));
@@ -54,7 +51,7 @@ function filteredWorks(){
 }
 
 function resetLibraryFilters(){
-  categoryFilter="all";filter="all";
+  categoryFilter="all";
   document.querySelectorAll("[data-cat]").forEach(x=>{const on=x.dataset.cat==="all";x.classList.toggle("active",on);x.setAttribute("aria-pressed",String(on))});
   const s=$("#global-search");if(s)s.value="";
   renderLibrary();
