@@ -32,8 +32,7 @@ O uso do navegador automático depende do Microsoft Edge instalado.
 ## Como rodar os testes
 
 ```
-pip install pytest
-python -m pytest tests -q
+python -m unittest discover -s tests -v
 ```
 
 ## Onde ficam os dados
