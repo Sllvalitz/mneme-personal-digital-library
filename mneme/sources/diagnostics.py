@@ -202,8 +202,9 @@ def _render_page(url):
         browser_instance = pw.chromium.launch(channel="msedge", headless=False)
         try:
             page_entry = browser_instance.new_page(user_agent=UA)
-            responses = []
+            responses, finished = [], set()
             page_entry.on("response", lambda r: responses.append(r) if r.request.resource_type in ("xhr", "fetch") else None)
+            page_entry.on("requestfinished", lambda r: finished.add(r))
             main_entry = page_entry.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
                 page_entry.wait_for_load_state("networkidle", timeout=10000)
@@ -220,6 +221,10 @@ def _render_page(url):
                 if r.status in (403, 429, 503):
                     raise RuntimeError(f"HTTP {r.status} em uma chamada do site. A coleta foi interrompida.")
                 target = urlparse(r.url)
+                # Ler o corpo de uma resposta que não terminou trava a coleta para sempre.
+                if r.request not in finished:
+                    ignored.append(f"- {r.request.method} {target.scheme}://{target.netloc}{target.path} -> {r.status}: resposta não terminou")
+                    continue
                 try:
                     data = r.json()
                 except Exception:
