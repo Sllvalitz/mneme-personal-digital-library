@@ -39,29 +39,35 @@ def inspect_source(base_url):
     result = {"base_url": base, "reachable": False, "signals": [], "warnings": [], "adapter_required": True}
 
     def fetch(url):
-        p = urlparse(url)
-        if p.scheme not in {"http", "https"} or p.hostname != parsed.hostname:
-            return None
-        _public_host(p.hostname)
-        response = session.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True)
-        try:
-            body = response.raw.read(MAX_BYTES + 1, decode_content=True)
-            if len(body) > MAX_BYTES:
-                body = body[:MAX_BYTES]
-                result["warnings"].append("Resposta truncada no limite de inspeção.")
-            return response, body
-        finally:
-            response.close()
+        # Segue redirects só dentro do mesmo domínio, validando cada salto.
+        for _ in range(4):
+            p = urlparse(url)
+            if p.scheme not in {"http", "https"} or p.hostname != parsed.hostname:
+                result["warnings"].append(f"Redirecionamento para fora do domínio informado: {url}")
+                return None
+            _public_host(p.hostname)
+            response = session.get(url, timeout=TIMEOUT, allow_redirects=False, stream=True)
+            try:
+                if response.is_redirect:
+                    url = urljoin(url, response.headers["Location"])
+                    continue
+                body = response.raw.read(MAX_BYTES + 1, decode_content=True)
+                if len(body) > MAX_BYTES:
+                    body = body[:MAX_BYTES]
+                    result["warnings"].append("Resposta truncada no limite de inspeção.")
+                return response, body
+            finally:
+                response.close()
+        result["warnings"].append("Redirecionamentos demais.")
+        return None
 
     try:
-        root = fetch(base + "/")
+        root = fetch(base if parsed.path.strip("/") else base + "/")
         if root:
             response, body = root
             result["http_status"] = response.status_code
             result["content_type"] = response.headers.get("Content-Type", "")
-            result["reachable"] = 200 <= response.status_code < 400
-            if response.is_redirect:
-                result["warnings"].append("A página inicial redireciona; confirme manualmente o domínio final.")
+            result["reachable"] = 200 <= response.status_code < 300
             text = body.decode(response.encoding or "utf-8", errors="replace")
             low = text.casefold()
             if "wp-json" in low or "wp-json" in response.headers.get("Link", "").casefold():
@@ -77,7 +83,7 @@ def inspect_source(base_url):
 
     for path in ("/robots.txt", "/sitemap.xml", "/sitemap_index.xml"):
         try:
-            found = fetch(urljoin(base + "/", path.lstrip("/")))
+            found = fetch(urljoin(base, path))
             if not found:
                 continue
             response, body = found
@@ -89,7 +95,7 @@ def inspect_source(base_url):
                 if sitemaps:
                     result["signals"].append({"type": "robots_sitemap", "detail": "robots.txt anuncia sitemap", "urls": sitemaps[:10]})
             elif "xml" in response.headers.get("Content-Type", "").casefold() or "<urlset" in content[:500].casefold() or "<sitemapindex" in content[:500].casefold():
-                result["signals"].append({"type": "sitemap", "detail": f"Sitemap acessível em {path}", "url": urljoin(base + "/", path.lstrip("/"))})
+                result["signals"].append({"type": "sitemap", "detail": f"Sitemap acessível em {path}", "url": urljoin(base, path)})
         except Exception as exc:
             result["warnings"].append(f"Não foi possível inspecionar {path}: {type(exc).__name__}")
     if not result["signals"]:
