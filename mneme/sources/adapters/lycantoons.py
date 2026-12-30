@@ -14,6 +14,7 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+from mneme.core import storage
 from mneme.sources.registry import SourceAdapter
 from mneme.sources.web_fetch import (
     _SearchHTMLParser, _browser_html, _clean_catalog_title, _fetch_metadata_with_engine,
@@ -56,10 +57,19 @@ def normalize_link(link):
     return f"{SITE}/series/{slug}/1", slug
 
 
+def _read_cache(path):
+    """Cache ausente ou estragado é apenas buscado de novo."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+
+
 def api_pages(core, c, root_dir, page=None):
     cache = root_dir / "api_cache" / f"{c['id']}.json"
-    if cache.exists():
-        data = json.loads(cache.read_text(encoding="utf-8-sig"))
+    data = _read_cache(cache)
+    if data is not None:
+        pass
     elif page is not None:
         r = core.REQUEST_CONTROLLER.execute_with_retry("api_capitulo", lambda: page.goto(API.format(id=c["id"]), wait_until="domcontentloaded", timeout=core.CONFIG["timeouts"]["browser_navigation_ms"]), retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
         if r is None or r.status != 200:
@@ -68,8 +78,7 @@ def api_pages(core, c, root_dir, page=None):
         ct = (r.headers.get("content-type") or "").lower()
         if "json" not in ct: raise RuntimeError(f"A API não retornou JSON (Content-Type: {ct}).")
         data = r.json()
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        storage.write_json(cache, data)
     else:
         response = core.REQUEST_CONTROLLER.execute_with_retry("api_capitulo_http", lambda: core.requests.get(API.format(id=c["id"]), headers=core.HEADERS, timeout=core.CONFIG["timeouts"]["http_seconds"]), retryable_exceptions=core.RETRYABLE_NETWORK_ERRORS)
         if response.status_code in (403,429,503):
@@ -79,8 +88,7 @@ def api_pages(core, c, root_dir, page=None):
         if "json" not in (response.headers.get("content-type") or "").lower():
             raise RuntimeError("A API não retornou JSON.")
         data=response.json()
-        cache.parent.mkdir(parents=True,exist_ok=True)
-        cache.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+        storage.write_json(cache, data)
     if not isinstance(data, dict) or not isinstance(data.get("pages"), list) or not data["pages"]:
         raise RuntimeError("Resposta da API inválida ou sem páginas.")
     return data["pages"]

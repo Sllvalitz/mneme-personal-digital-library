@@ -8,7 +8,6 @@ mesmo bloqueio persistente e mesma validação de imagens. Não contorna bloquei
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import shutil
-import tempfile
 import hashlib
 import hmac
 import io
@@ -28,6 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from mneme.core import storage
+from mneme.tools.backup import snapshot_state
 from mneme.core import layout
 layout.prepare_layout()
 from mneme.core import engine as core
@@ -95,21 +96,10 @@ HELD = set()        # fontes que pararam por limite, bloqueio ou cancelamento
 WAITING_STATUSES = {"pending", "interrupted", "paused_limit"}
 
 def _atomic_json(path, data):
-    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2); stream.write("\n")
-            stream.flush(); os.fsync(stream.fileno())
-        os.replace(tmp_name, path)
-    finally:
-        if os.path.exists(tmp_name): os.unlink(tmp_name)
+    storage.write_json(path, data)
 
 def _load_reading():
-    try:
-        data=json.loads(READ_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data,dict) else {}
-    except (OSError,ValueError): return {}
+    return storage.read_json(READ_FILE, {}, dict)
 
 def _save_reading(data): _atomic_json(READ_FILE,data)
 
@@ -142,11 +132,7 @@ def _meta_key(work):
     return _work_key(work)
 
 def _load_metadata():
-    try:
-        data = json.loads(META_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return storage.read_json(META_FILE, {}, dict)
 
 def _save_metadata(data):
     _atomic_json(META_FILE, data)
@@ -1041,7 +1027,8 @@ class H(BaseHTTPRequestHandler):
             return self._json(403, {"erro": "Origem não permitida."})
         try:
             n = int(self.headers.get("Content-Length", 0))
-            if n < 0 or n > 10000: return self._json(413, {"erro":"Corpo excede o limite de 10 KB."})
+            limit = 128_000 if urlparse(self.path).path == "/api/metadados/salvar" else 10_000
+            if n < 0 or n > limit: return self._json(413, {"erro": f"Corpo excede o limite de {limit // 1000} KB."})
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json": return self._json(415, {"erro":"Content-Type deve ser application/json."})
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
@@ -1218,7 +1205,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 idx=int(body.get("obra")); work=WORKS[idx]
                 if body.get("confirmacao")!=work.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
-                WORKS.pop(idx); core.save_catalog(WORKS); code,obj=200,{"ok":True,"arquivos_preservados":True}
+                core.mark_removed(work); WORKS.pop(idx); core.save_catalog(WORKS); code,obj=200,{"ok":True,"arquivos_preservados":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/obras/abrir-pasta":
             try:
@@ -1357,6 +1344,10 @@ class H(BaseHTTPRequestHandler):
 
 def main():
     global WORKS
+    try:
+        snapshot_state(core.ROOT)
+    except OSError as exc:
+        print(f"AVISO: não foi possível copiar os registros: {exc}")
     WORKS = core.load_catalog()
     changed = False
     for work in WORKS:

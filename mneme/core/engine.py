@@ -12,6 +12,7 @@ from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from mneme.core import storage
 from mneme.core.download_control import (CancelSignal, checkpoint, notify_retry, page_order, pause_up_to,
                                         random_wait, set_retry_listener)
 from mneme.core import layout
@@ -650,18 +651,9 @@ def discover_local_works():
 
 def load_catalog():
     ROOT.mkdir(parents=True, exist_ok=True)
-    data = []
-    if CATALOG_PATH.exists():
-        try:
-            data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-            if not isinstance(data, list):
-                raise ValueError("O catálogo precisa conter uma lista JSON.")
-            # Mantém a pasta cadastrada; não move nem renomeia conteúdo.
-            for work in data:
-                work["diretorio"] = str((WORKS_ROOT / work["pasta"]).resolve())
-        except (OSError, json.JSONDecodeError, ValueError, KeyError):
-            print("AVISO: catálogo inválido. Não será sobrescrito automaticamente.")
-            raise
+    data = storage.read_json(CATALOG_PATH, [], list)
+    for work in data:
+        work["diretorio"] = str((WORKS_ROOT / work["pasta"]).resolve())
 
     # Importa pastas que já contêm mapas válidos, sem tocar nas imagens ou nos mapas.
     slugs = {str(o.get("slug", "")).casefold() for o in data}
@@ -669,7 +661,8 @@ def load_catalog():
     folders = {str(o.get("pasta", "")).casefold() for o in data}
     new_items = [o for o in discover_local_works()
              if o["slug"].casefold() not in slugs and o["id"].casefold() not in ids
-             and o["pasta"].casefold() not in folders]
+             and o["pasta"].casefold() not in folders
+             and _may_import(o)]
     if new_items:
         data.extend(new_items)
         save_catalog(data)
@@ -681,9 +674,24 @@ def load_catalog():
 
 def save_catalog(works):
     ROOT.mkdir(parents=True, exist_ok=True)
-    tmp = CATALOG_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(works, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(CATALOG_PATH)
+    storage.write_json(CATALOG_PATH, works)
+
+REMOVED_MARKER = ".removido_do_catalogo"
+
+
+def mark_removed(work):
+    """Impede que a importação local recadastre uma obra removida do catálogo."""
+    folder_path = work_root(work)
+    if folder_path.is_dir():
+        (folder_path / REMOVED_MARKER).touch()
+
+
+def _may_import(work):
+    folder_path = WORKS_ROOT / work["pasta"]
+    if (folder_path / REMOVED_MARKER).exists():
+        return False
+    origin = storage.read_json(folder_path / "origem.json", {}, dict).get("fonte")
+    return not origin or origin == work.get("fonte")
 
 def safe_folder_name(name_value, slug):
     base = re.sub(r"[^\w.-]+", "_", name_value, flags=re.UNICODE).strip("._")[:55]
@@ -692,15 +700,26 @@ def safe_folder_name(name_value, slug):
 def save_map(info):
     destination = work_root(info)
     destination.mkdir(parents=True, exist_ok=True)
-    (destination / "capitulos.json").write_text(json.dumps(info["capitulos"], ensure_ascii=False, indent=2), encoding="utf-8")
-    ids = {str(number_key(c["numero"])): c["id"] for c in info["capitulos"]}
-    (destination / "ids.json").write_text(json.dumps(ids, ensure_ascii=False, indent=2), encoding="utf-8")
+    previous = storage.read_json(destination / "capitulos.json", [], list)
+    current = list(info["capitulos"])
+    known = {number_key(c["numero"]) for c in current}
+    # O que a fonte retirou continua no mapa: o conteúdo local nunca some da biblioteca.
+    for chapter in previous:
+        key = number_key(chapter["numero"])
+        if key not in known:
+            known.add(key)
+            current.append({**chapter, "removido_na_fonte": True})
+    storage.write_json(destination / "capitulos.json", current)
+    ids = {str(number_key(c["numero"])): c["id"] for c in current}
+    storage.write_json(destination / "ids.json", ids)
+    if info.get("fonte"):
+        storage.write_json(destination / "origem.json", {"fonte": info["fonte"]})
+    (destination / REMOVED_MARKER).unlink(missing_ok=True)
 
 def load_chapters(work):
     file_path = work_root(work) / "capitulos.json"
     if not file_path.exists(): raise RuntimeError("Mapa de capítulos não encontrado. Use Atualizar mapa.")
-    caps = json.loads(file_path.read_text(encoding="utf-8"))
-    if not isinstance(caps, list): raise RuntimeError("Mapa local inválido.")
+    caps = storage.read_json(file_path, [], list)
     return sorted(caps, key=lambda c: float(c["numero"]))
 
 def page_files(folder_path, index_number):
@@ -996,6 +1015,9 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                 skipped += 1
                 continue
             report_skipped()
+            if c.get("removido_na_fonte"):
+                panel.log(f"↷ Capítulo {n} não existe mais na fonte; arquivos locais mantidos")
+                continue
             if (folder_path / ".ok").exists():
                 (folder_path / ".ok").unlink(missing_ok=True)
             try:
@@ -1075,8 +1097,8 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
                             if not ct.startswith("image/"): raise RuntimeError(f"Fallback não retornou imagem ({ct}).")
                             ext = detect_ext(body)
                             if not ext or len(body) < 500: raise RuntimeError("Imagem do fallback não passou na validação.")
-                        tmp = folder_path / f"{i:04d}.part"; destination = folder_path / f"{i:04d}{ext}"
-                        tmp.write_bytes(body); tmp.replace(destination)
+                        destination = folder_path / f"{i:04d}{ext}"
+                        storage.write_bytes(destination, body)
                         append_record(folder_path, {"pagina":i,"url_origem":url,"arquivo":destination.name,"bytes":len(body),"sha256":hashlib.sha256(body).hexdigest(),"coletado_em_utc":datetime.now(timezone.utc).isoformat(),"metodo_coleta":"Playwright/Microsoft Edge" if page is not None else "requests"})
                         downloaded_count += 1
                         panel.page_completed(downloaded=True)
@@ -1131,8 +1153,8 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
         panel.log(f"   Páginas baixadas: {panel.session_pages_downloaded}")
         if incomplete or failed:
             panel.log("   Pendências: " + ", ".join(f"cap. {x}" for x in incomplete + failed))
-        status_final = stop_reason if stop_reason != "completed" else ("failed" if error_list else "completed")
-        return {"status": status_final, "chapters": processed, "errors": error_list, "pages_downloaded": panel.session_pages_downloaded}
+        status_final = stop_reason if stop_reason != "completed" else ("failed" if error_list or incomplete else "completed")
+        return {"status": status_final, "chapters": processed, "errors": error_list, "incomplete": len(incomplete), "pages_downloaded": panel.session_pages_downloaded}
     finally:
         set_retry_listener(None)
         try:

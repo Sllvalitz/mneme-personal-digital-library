@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from mneme.core import engine as core
+from mneme.core import storage
 from mneme.sources.registry import SourceAdapter
 from mneme.sources import web_fetch as _web
 from mneme.sources.web_fetch import (
@@ -645,10 +646,7 @@ def parse_comments(html_text, limit=2000):
 # Armazenamento local
 # --------------------------------------------------------------------------- #
 def _write_json_atomic(path, data):
-    path = Path(path)
-    tmp = path.with_suffix(path.suffix + ".part")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    storage.write_json(path, data)
 
 
 def _sha(path):
@@ -875,6 +873,9 @@ def download_work(work, interval=None, engine="native", fallback_playwright=True
             text_ok = (folder_path / ".ok").exists() and validate_text(folder_path)[0]
             comments_ok = (folder_path / COMMENTS_FILE).exists()
             if text_ok and (not wants_comments or comments_ok):
+                continue
+            if c.get("removido_na_fonte") and not text_ok:
+                print(f"  Capítulo {n} não existe mais na fonte; arquivos locais mantidos.")
                 continue
             if (folder_path / ".ok").exists() and not text_ok:
                 (folder_path / ".ok").unlink(missing_ok=True)

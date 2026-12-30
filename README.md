@@ -121,3 +121,14 @@ Se um site recusar o acesso (erros 403, 429 ou 503), o programa interrompe as op
 <p align="justify">
 <sub>Projeto de uso pessoal. Respeite os termos de uso das fontes, os direitos autorais e a legislação aplicável.</sub>
 </p>
+
+## Backup
+
+Feche o Mnḗmē e rode, na pasta do projeto:
+
+```bash
+python -m mneme.tools.backup criar D:\backup-mneme
+python -m mneme.tools.backup restaurar D:\backup-mneme C:\mneme-restaurado
+```
+
+A restauração exige uma pasta vazia. A cada início, os registros (sem imagens) também são copiados para `data/backups/estado`.

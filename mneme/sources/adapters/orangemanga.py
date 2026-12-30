@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode, urljoin, urlparse
 
+from mneme.core import storage
 from mneme.sources.registry import SourceAdapter
 
 SITE = "https://orangemanga.com"
@@ -69,7 +70,8 @@ def fetch_map(core, url, engine="native", fallback_playwright=True):
         if not isinstance(item, dict) or item.get("number") is None:
             continue
         try:
-            number = int(float(item["number"]))
+            number = float(item["number"])
+            number = int(number) if number.is_integer() else number
         except (TypeError, ValueError):
             continue
         normalized.append({
@@ -77,6 +79,7 @@ def fetch_map(core, url, engine="native", fallback_playwright=True):
             "titulo": item.get("title"), "pageCount": item.get("pageCount"),
             "publishedAt": item.get("publishedAt"),
         })
+    normalized = list({item["numero"]: item for item in normalized}.values())
     normalized.sort(key=lambda item: item["numero"])
     if not normalized:
         raise RuntimeError("A obra não possui capítulos reconhecíveis na API.")
@@ -109,13 +112,12 @@ def api_pages(core, chapter, root_dir, page=None):
     if not slug:
         raise ValueError("Capítulo sem slug da obra para consultar as páginas.")
     cache_path = Path(root_dir) / "api_cache" / f"{chapter.get('id')}.json"
-    if cache_path.is_file():
+    try:
         data = json.loads(cache_path.read_text(encoding="utf-8-sig"))
-    else:
+    except (OSError, ValueError):
         data = _request(core, f"{API}/mangas/{slug}/chapters/{chapter_number}",
                         "orangemanga_paginas")
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        storage.write_json(cache_path, data)
     pages = data.get("chapter", {}).get("pages") if isinstance(data, dict) else None
     if not isinstance(pages, list) or not pages:
         raise RuntimeError(f"A API não retornou páginas para o capítulo {chapter_number}.")
