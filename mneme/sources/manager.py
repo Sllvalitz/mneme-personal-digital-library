@@ -115,10 +115,13 @@ class SourceManager:
         self.adapter_records = tuple(records)
         data = self._read()
         sources, changed = data["sources"], False
+        removed = set(data.get("removed") or ())
         for record in self.adapter_records:
             try:
                 item = validate_source(record)
             except ValueError:
+                continue
+            if item["id"] in removed:
                 continue
             current = next((x for x in sources if x["id"] == item["id"]), None)
             if current is None:
@@ -155,7 +158,7 @@ class SourceManager:
             ids.add(normalized["id"])
             normalized_sources.append(normalized)
         data["sources"] = normalized_sources
-        missing = self.required_builtin_ids - ids
+        missing = self.required_builtin_ids - ids - set(data.get("removed") or ())
         if missing:
             raise ValueError("O cadastro não pode remover fontes nativas obrigatórias: " + ", ".join(sorted(missing)))
         return data
@@ -184,6 +187,15 @@ class SourceManager:
     def add(self, record):
         data = self._read()
         item = validate_source(record)
+        removed = set(data.get("removed") or ())
+        # Recadastrar uma fonte removida que tem adaptador instalado já a religa a ele.
+        for adapter in self.adapter_records:
+            known = validate_source(adapter)
+            if known["id"] in removed and (known["id"] == item["id"]
+                                           or known["base_url"].casefold() == item["base_url"].casefold()):
+                item = known
+                break
+        data["removed"] = sorted(removed - {item["id"]})
         if any(x["id"] == item["id"] for x in data["sources"]):
             raise ValueError("Já existe uma fonte com esse identificador.")
         if any(x["base_url"].casefold() == item["base_url"].casefold() for x in data["sources"]):
@@ -220,11 +232,10 @@ class SourceManager:
         item = next((x for x in data["sources"] if x["id"] == key), None)
         if item is None:
             raise LookupError("Fonte não encontrada.")
-        if (key in self.required_builtin_ids or item.get("adapter_id") in {"lycantoons", "illusia"}
-                or any(x.get("id") == key for x in self.adapter_records)):
-            raise ValueError("Fontes nativas não podem ser removidas; você pode desativá-las.")
         backup = self._snapshot("antes_remover")
         data["sources"] = [x for x in data["sources"] if x["id"] != key]
+        # Lembrado para o adaptador instalado não recadastrar a fonte ao reiniciar.
+        data["removed"] = sorted(set(data.get("removed") or ()) | {key})
         self._write(data)
         return {"removed": key, "backup": backup}
 
@@ -253,10 +264,11 @@ class SourceManager:
                 raise ValueError("Backup contém identificadores duplicados.")
             ids.add(valid["id"])
             normalized.append(valid)
-        missing = self.required_builtin_ids - ids
+        removed = sorted(set(restored.get("removed") or ()) - ids)
+        missing = self.required_builtin_ids - ids - set(removed)
         if missing:
             raise ValueError("O backup não contém todas as fontes nativas obrigatórias: " + ", ".join(sorted(missing)))
         safety = self._snapshot("antes_restaurar")
-        self._write({"schema_version": SCHEMA_VERSION, "sources": normalized})
+        self._write({"schema_version": SCHEMA_VERSION, "sources": normalized, "removed": removed})
         self.sync_adapters(self.adapter_records)
         return {"restored": name, "safety_backup": safety, "count": len(normalized)}

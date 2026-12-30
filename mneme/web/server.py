@@ -329,7 +329,8 @@ def _cache_cover(meta, work):
             return meta
         if parsed.hostname.endswith("illusia.com.br"):
             illusia.controller().ensure_allowed()
-        req = urllib.request.Request(url, headers={"User-Agent":"Mneme-Local/1.0"})
+        # Alguns sites recusam agentes desconhecidos; usa os mesmos cabeçalhos dos downloads.
+        req = urllib.request.Request(url, headers={**core.HEADERS, "Accept":"image/webp,image/png,image/jpeg"})
         with urllib.request.urlopen(req, timeout=12) as response:
             ct = response.headers.get("Content-Type", "").split(";")[0].lower()
             if ct not in {"image/jpeg", "image/png", "image/webp"}:
@@ -346,6 +347,23 @@ def _cache_cover(meta, work):
     except Exception:
         pass
     return meta
+
+
+def _cache_missing_covers():
+    """Guarda em disco as capas de obras já cadastradas que ainda não têm cópia local."""
+    for work in list(WORKS):
+        meta = _metadata_for(work)
+        if not meta.get("cover_url") or meta.get("cover_file"):
+            continue
+        cached = _cache_cover(dict(meta), work)
+        if cached.get("cover_file"):
+            with META_LOCK:
+                data = _load_metadata()
+                current = data.get(_meta_key(work)) or {}
+                if current.get("cover_url") == cached["cover_url"]:
+                    current["cover_file"] = cached["cover_file"]
+                    data[_meta_key(work)] = current
+                    _save_metadata(data)
 
 
 class LogBuffer(io.TextIOBase):
@@ -431,7 +449,9 @@ def _adapter_for(work):
 def _adapter_for_url(url):
     adapter = SOURCE_REGISTRY.for_url(url)
     config = SOURCE_MANAGER.get(adapter.source_id)
-    if config is not None and not config.get("enabled", True):
+    if config is None:
+        raise ValueError(f"A fonte {adapter.display_name} foi removida; restaure-a na tela Fontes.")
+    if not config.get("enabled", True):
         raise ValueError(f"A fonte {config.get('name') or adapter.display_name} está desativada.")
     return adapter
 
@@ -476,7 +496,9 @@ def _run_download(work, interval):
     """Encaminha o download ao adaptador registrado para a fonte da obra."""
     adapter = _adapter_for(work)
     config = SOURCE_MANAGER.get(adapter.source_id)
-    if config is not None and not config.get("enabled", True):
+    if config is None:
+        raise ValueError(f"A fonte {adapter.display_name} foi removida; restaure-a na tela Fontes para baixar.")
+    if not config.get("enabled", True):
         raise ValueError(f"A fonte {config.get('name') or adapter.display_name} está desativada; reative-a para baixar.")
     return adapter.download(work, interval, engine=(config or {}).get("engine", "native"),
                           fallback_playwright=(config or {}).get("fallback_playwright", True))
@@ -1356,6 +1378,7 @@ def main():
             continue
     if srv is None:
         raise SystemExit("Nenhuma porta livre entre 8765 e 8799.")
+    threading.Thread(target=_cache_missing_covers, daemon=True, name="mneme-capas").start()
     srv.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     srv.origin_hosts = {f"http://{h}" for h in srv.hosts}
     url = f"http://127.0.0.1:{port}/"

@@ -18,7 +18,7 @@ async function renderSources(){
       const actions=el("div",{class:"source-actions"},
         el("label",{class:"fieldlabel"},"Mecanismo",engineSelect),fallbackLabel,
         el("button",{onclick:async()=>{try{await api("/api/fontes/atualizar",{id:s.id,enabled:!s.enabled});toast(s.enabled?"Fonte desativada.":"Fonte ativada.");renderSources()}catch(e){toast(e.message)}}},s.enabled?"Desativar":"Ativar"),
-        ((d.adapters||[]).some(a=>a.id===s.id)?null:el("button",{class:"danger",onclick:async()=>{if(!await askConfirm("Remover fonte?","Remover a fonte "+s.name+" do cadastro? Um backup automático será criado.","Remover fonte",true))return;try{await api("/api/fontes/remover",{id:s.id});toast("Fonte removida.","ok");renderSources()}catch(e){toast(e.message,"err")}}},"Remover")));
+        el("button",{class:"danger",onclick:async()=>{if(!await askConfirm("Remover fonte?","Remover a fonte "+s.name+" do cadastro? As obras baixadas continuam na biblioteca. Para desfazer, use a cópia da lista criada automaticamente.","Remover fonte",true))return;try{await api("/api/fontes/remover",{id:s.id});toast("Fonte removida.","ok");renderSources()}catch(e){toast(e.message,"err")}}},"Remover"));
       list.append(el("article",{class:"source-card"},
         el("div",{},el("h3",{},s.name),el("p",{},s.base_url),el("p",{},"ID: "+s.id+" · Idioma: "+s.language),
           el("span",{class:"source-badge"},ready?"Adaptador instalado":"Aguardando o adaptador"),el("span",{class:"source-badge"},s.enabled?"Ativa":"Desativada")),actions));

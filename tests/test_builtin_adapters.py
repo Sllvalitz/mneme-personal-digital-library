@@ -26,7 +26,7 @@ class BuiltinAdaptersTests(unittest.TestCase):
     def test_build_registry_registers_the_shipped_adapters(self):
         core, calls = fake_core()
         registry = build_registry(core)
-        self.assertEqual([a.source_id for a in registry.all()], ["lycantoons", "illusia", "orangemanga"])
+        self.assertEqual([a.source_id for a in registry.all()], ["lycantoons", "illusia", "auratoons", "orangemanga"])
         self.assertEqual(registry.load_report["errors"], [])
         self.assertEqual(registry.for_url("https://lycantoons.com/series/obra-x").source_id, "lycantoons")
         self.assertEqual(registry.for_url("https://illusia.com.br/story/obra-y").source_id, "illusia")

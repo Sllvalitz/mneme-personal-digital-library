@@ -80,20 +80,24 @@ class SourceManagerTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in self.manager.list_sources()], ["novafonte"])
         self.assertEqual(self.manager.get("novafonte")["status"], "ready")
         self.assertFalse(self.manager.sync_adapters([record]))
-        with self.assertRaises(ValueError):
-            self.manager.remove("novafonte")
+        self.manager.remove("novafonte")
+        self.assertFalse(self.manager.sync_adapters([record]))
+        self.assertEqual(self.manager.list_sources(), [])
+        self.manager.add({"id": "novafonte", "name": "Nova", "base_url": "https://nova.example"})
+        self.assertEqual(self.manager.get("novafonte")["status"], "ready")
 
     def test_discovery_rejects_private_network_targets(self):
         with self.assertRaises(ValueError):
             inspect_source("http://127.0.0.1:8765")
 
-    def test_builtin_source_cannot_be_removed(self):
+    def test_builtin_source_stays_removed_after_restart(self):
         root = Path(self.tmp.name)
         manager = SourceManager(root / "builtins.json", root / "builtin_backups", builtins=[
             {"id": "lycantoons", "name": "LycanToons", "base_url": "https://lycantoons.com", "adapter_id": "lycantoons"}
         ])
-        with self.assertRaises(ValueError):
-            manager.remove("lycantoons")
+        manager.remove("lycantoons")
+        again = SourceManager(root / "builtins.json", root / "builtin_backups", builtins=manager.builtins)
+        self.assertEqual(again.list_sources(), [])
 
 
 if __name__ == "__main__":
