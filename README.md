@@ -132,3 +132,13 @@ python -m mneme.tools.backup restaurar D:\backup-mneme C:\mneme-restaurado
 ```
 
 A restauração exige uma pasta vazia. A cada início, os registros (sem imagens) também são copiados para `data/backups/estado`.
+
+## Lixeira
+
+Capítulos e obras apagados ficam 30 dias em `data/lixeira`. Com o Mnḗmē fechado:
+
+```bash
+python -m mneme.tools.lixeira listar
+python -m mneme.tools.lixeira restaurar <id>
+python -m mneme.tools.lixeira esvaziar
+```

@@ -7,7 +7,6 @@ mesmo bloqueio persistente e mesma validação de imagens. Não contorna bloquei
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
-import shutil
 import hashlib
 import hmac
 import io
@@ -28,6 +27,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from mneme.core import storage
+from mneme.core import trash
 from mneme.tools.backup import snapshot_state
 from mneme.core import layout
 layout.prepare_layout()
@@ -127,6 +127,12 @@ def _reading_for(work):
                 "last_opened":item.get("last_opened"),"last_read":item.get("last_read"),
                 "positions":item.get("positions",{}) if isinstance(item.get("positions",{}),dict) else {}}
 
+
+def _work_ref(work):
+    """Identificador da obra na API: não muda quando outra obra é incluída ou excluída."""
+    if not work.get("mneme_id"):
+        work["mneme_id"] = uuid.uuid4().hex
+    return str(work["mneme_id"])
 
 def _meta_key(work):
     return _work_key(work)
@@ -231,7 +237,7 @@ def _anilist_search(term, novels=False):
             **({"content_type": "novel", "category": "light_novel"} if novels else {})})
     return out
 
-def _chapter_languages(chapter, work=None):
+def _chapter_languages(chapter, work=None, meta=None):
     raw = chapter.get("idiomas", chapter.get("languages", chapter.get("language",
           chapter.get("lang", chapter.get("idioma", chapter.get("translatedLanguage",
           chapter.get("scanlationLanguage", [])))))))
@@ -251,7 +257,8 @@ def _chapter_languages(chapter, work=None):
         if value not in result:
             result.append(value)
     if not result:
-        meta = _metadata_for(work) if work else {}
+        if meta is None:
+            meta = _metadata_for(work) if work else {}
         fallback = meta.get("default_language") or (work or {}).get("idioma_padrao")
         if not fallback and work and "lycantoons.com" in str(work.get("url", "")):
             fallback = "pt-BR"
@@ -260,8 +267,8 @@ def _chapter_languages(chapter, work=None):
     return result
 
 
-def _content_type(work):
-    meta = _metadata_for(work)
+def _content_type(work, meta=None):
+    meta = _metadata_for(work) if meta is None else meta
     value = meta.get("content_type") or work.get("content_type") or "comics"
     return "novel" if str(value).lower() == "novel" else "comics"
 
@@ -493,9 +500,16 @@ def _run_download(work, interval):
 def state_snapshot():
     # Resumo leve: não varre todas as imagens a cada atualização do painel.
     works=[]
-    for i,o in enumerate(WORKS):
+    all_meta=_load_metadata(); all_reading=_load_reading()
+    for order,o in enumerate(list(WORKS)):
+        i=_work_ref(o)
         try:
-            caps=core.load_chapters(o); rd=_reading_for(o); meta=dict(_metadata_for(o)); ctype=_content_type(o); novel=_adapter_for(o).content_kind == "text"
+            caps=core.load_chapters(o)
+            key=_work_key(o)
+            # A leitura individual só é necessária para migrar registros antigos.
+            rd=all_reading[key] if isinstance(all_reading.get(key),dict) else _reading_for(o)
+            meta=dict(all_meta[key] if isinstance(all_meta.get(key),dict) else _metadata_for(o))
+            ctype=_content_type(o,meta); novel=_adapter_for(o).content_kind == "text"
             root=core.work_root(o); numbers=[str(core.number_key(c["numero"])) for c in caps]
             complete=0; available=0; languages=set()
             for cap in caps:
@@ -506,20 +520,20 @@ def state_snapshot():
                     if has_text and (folder/".ok").is_file(): complete+=1
                 elif (folder/".ok").is_file(): complete+=1; available+=1
                 elif folder.is_dir() and next(folder.glob("[0-9][0-9][0-9][0-9].*"),None): available+=1
-                languages.update(_chapter_languages(cap,o))
+                languages.update(_chapter_languages(cap,o,meta))
             read_set={str(x) for x in rd.get("read",[])} & set(numbers)
             read_available=read_set & {str(core.number_key(c["numero"])) for c in caps
                                        if (root/core.chapter_folder_name(core.number_key(c["numero"]))).is_dir()}
             meta["category_label"]=_category_label(meta,ctype)
             u=_cover_url(i,meta)
             if u: meta["cover_local"]=u
-            works.append({"i":i,"id":str(o.get("id","")),"slug":o.get("slug"),"nome":o["nome"],"url":o.get("url") or "",
+            works.append({"i":i,"ordem":order,"id":str(o.get("id","")),"slug":o.get("slug"),"nome":o["nome"],"url":o.get("url") or "",
               "total":len(caps),"ok":complete,"local":available,"lidos":len(read_set),"nao_lidos":max(0,available-len(read_available)),
               "disponiveis":available,"read_pct":round(100*len(read_available)/max(1,available)),
               "last_opened":rd.get("last_opened"),"last_read":rd.get("last_read"),"languages":sorted(languages),
               "content_type":ctype,"metadata":meta,"fonte":_adapter_for(o).source_id,"fonte_nome":_adapter_for(o).display_name,"baixar_comentarios":bool(o.get("baixar_comentarios"))})
         except Exception as e:
-            works.append({"i":i,"id":str(o.get("id","")),"nome":o.get("nome","?"),"total":0,"ok":0,
+            works.append({"i":i,"ordem":order,"id":str(o.get("id","")),"nome":o.get("nome","?"),"total":0,"ok":0,
                           "erro":str(e),"content_type":_content_type(o),"metadata":_metadata_for(o)})
     try: budget_info=core.DAILY_BUDGET.snapshot()
     except Exception as e: budget_info={"erro":str(e)}
@@ -719,9 +733,8 @@ def _delete_chapter(body):
             if any(_is_same_work(j["task"],work) and _covers(j["task"],chapter_num) for j in JOBS.values()):
                 return 409,{"erro":"Este capítulo está sendo baixado. Cancele o download ou aguarde terminar."}
             root_dir=core.work_root(work); folder_path=root_dir/core.chapter_folder_name(chapter_num)
-            if folder_path.is_dir(): shutil.rmtree(folder_path)
             cache=root_dir/"api_cache"/f"{Path(str(cap.get('id',''))).name}.json"
-            if cache.is_file(): cache.unlink()
+            trash.discard(core.ROOT,[folder_path,cache],{"tipo":"capitulo","descricao":f"{work.get('nome')} · capítulo {chapter_num}"})
             data=q.load_queue(QUEUE_FILE,recover=False)
             data["tasks"]=[t for t in data["tasks"] if not (_is_same_work(t,work) and t.get("mode")=="intervalo"
                            and str(core.number_key(t["start"]))==chapter_num==str(core.number_key(t["end"])))]
@@ -746,25 +759,29 @@ def _delete_work(body):
                 raise ValueError("Pasta da obra fora do local esperado; nada foi apagado.")
             if any(o is not work and str(o.get("pasta","")).casefold()==name_value.casefold() for o in WORKS):
                 raise ValueError("Outra obra usa a mesma pasta; nada foi apagado.")
-            if folder_path.is_dir(): shutil.rmtree(folder_path)
             data=q.load_queue(QUEUE_FILE,recover=False)
             data["tasks"]=[t for t in data["tasks"] if not _is_same_work(t,work)]; q.save_queue(QUEUE_FILE,data)
         legacy_key=str(work.get("nome","")).strip().casefold()
-        with META_LOCK:
-            metas=_load_metadata()
+        with META_LOCK, READ_LOCK:
+            metas=_load_metadata(); read_items=_load_reading()
             base="capa_"+hashlib.sha256(_work_key(work).encode("utf-8")).hexdigest()[:24]
             cover_images={COVERS/(base+ext) for ext in (".jpg",".png",".webp")}
-            for meta_key in (_meta_key(work),legacy_key):
-                item=metas.pop(meta_key,None)
-                if isinstance(item,dict) and item.get("cover_file"): cover_images.add(COVERS/Path(str(item["cover_file"])).name)
-            _save_metadata(metas)
-        for cover_image in cover_images:
-            if cover_image.is_file(): cover_image.unlink()
-        with READ_LOCK:
-            read_items=_load_reading(); read_items.pop(_reading_key(work),None); read_items.pop(legacy_key,None); _save_reading(read_items)
+            removed_meta,removed_reading={},{}
+            for old_key,new_key in ((legacy_key,_meta_key(work)),(_meta_key(work),_meta_key(work))):
+                item=metas.pop(old_key,None)
+                if isinstance(item,dict):
+                    removed_meta[new_key]=item
+                    if item.get("cover_file"): cover_images.add(COVERS/Path(str(item["cover_file"])).name)
+                item=read_items.pop(old_key,None)
+                if isinstance(item,dict): removed_reading[new_key]=item
+            # Primeiro guarda tudo; só depois tira do catálogo e dos registros.
+            trash.discard(core.ROOT,[folder_path,*sorted(cover_images)],
+                          {"tipo":"obra","descricao":str(work.get("nome")),"obra":work,
+                           "metadados":removed_meta,"leitura":removed_reading})
+            _save_metadata(metas); _save_reading(read_items)
         WORKS.remove(work); core.save_catalog(WORKS)
         return 200,{"ok":True}
-    except (ValueError,TypeError,IndexError,KeyError,LookupError,OSError) as e: return 400,{"erro":str(e)}
+    except (ValueError,TypeError,LookupError,OSError) as e: return 400,{"erro":str(e)}
 
 def _ensure_queue_worker():
     global QUEUE_THREAD
@@ -773,7 +790,7 @@ def _ensure_queue_worker():
 
 def _add_queue_task(body):
     try:
-        idx=int(body.get("obra")); work=WORKS[idx]; start_number,end=body.get("inicio"),body.get("fim")
+        work = H._work(body.get("obra")); start_number,end=body.get("inicio"),body.get("fim")
         if start_number in (None,"") and end in (None,""): mode="obra_inteira"
         else:
             if start_number in (None,"") or end in (None,""): raise ValueError("Informe capítulo inicial e final.")
@@ -855,13 +872,13 @@ def _search_unified_catalog(query, source_filter="all"):
     if source_filter not in ("all", "local") and source_filter not in configs:
         raise ValueError("Filtro de fonte desconhecido.")
     local = []
-    for idx, work in enumerate(WORKS):
+    for work in list(WORKS):
         meta = _metadata_for(work)
         names = [work.get("nome", ""), meta.get("title", ""), meta.get("title_english", ""), meta.get("title_native", "")]
         work_source = str(work.get("fonte") or "lycantoons").casefold()
         if (source_filter in ("all", "local") or work_source == source_filter) and any(needle in normalize_title(name) for name in names if name):
             adapter = SOURCE_REGISTRY.by_id(work_source)
-            local.append({"index": idx, "mneme_id": work.get("mneme_id"), "title": meta.get("title") or work.get("nome", "Obra sem título"),
+            local.append({"index": _work_ref(work), "mneme_id": work.get("mneme_id"), "title": meta.get("title") or work.get("nome", "Obra sem título"),
                           "source_id": work_source, "source_name": adapter.display_name,
                           "url": work.get("url", ""), "content_type": meta.get("content_type") or work.get("content_type", "comics"),
                           "cover_url": meta.get("cover_url"), "cover_local": bool(meta.get("cover_file")),
@@ -947,10 +964,11 @@ class H(BaseHTTPRequestHandler):
 
     @staticmethod
     def _work(raw):
-        idx = int(raw)
-        if idx < 0:
-            raise LookupError("Obra inválida.")
-        return WORKS[idx]
+        ref = str(raw or "")
+        for work in list(WORKS):
+            if ref and str(work.get("mneme_id") or "") == ref:
+                return work
+        raise LookupError("Obra não encontrada. Atualize a página.")
 
     def do_GET(self):
         if not self._host_ok():
@@ -959,7 +977,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if parsed.path=="/api/leitura/posicao":
                 from urllib.parse import parse_qs
-                qs=parse_qs(parsed.query); idx=int(qs.get("obra",["-1"])[0]); work=self._work(str(idx))
+                qs=parse_qs(parsed.query); work=self._work(qs.get("obra",[""])[0])
                 chapter_num=str(qs.get("numero",[""])[0]); return self._json(200,_reading_for(work).get("positions",{}).get(chapter_num,{}))
             if p==["logo.png"] and LOGO.is_file(): return self._send(200,LOGO.read_bytes(),"image/png","public, max-age=86400")
             if len(p)==3 and p[0]=="static" and p[1] in ("css","js") and STATIC_RE.match(p[2]):
@@ -970,7 +988,7 @@ class H(BaseHTTPRequestHandler):
                 data=_queue_data()
                 return self._json(200,{**data,"tasks":[t for t in data["tasks"] if t["status"] in WAITING_STATUSES|{"failed"}]})
             if len(p)==2 and p[0]=="capa":
-                idx=int(p[1]); work=self._work(str(idx)); filename=Path(str(_metadata_for(work).get("cover_file",""))).name
+                work=self._work(p[1]); filename=Path(str(_metadata_for(work).get("cover_file",""))).name
                 file_path=COVERS/filename if filename else None
                 if file_path and file_path.is_file(): return self._send(200,file_path.read_bytes(),MIME.get(file_path.suffix.lower(),"image/png"),"public, max-age=86400")
                 return self._json(404,{"erro":"Capa local não encontrada."})
@@ -988,7 +1006,7 @@ class H(BaseHTTPRequestHandler):
             if p == ["api", "download"]:
                 return self._json(200, {"rodando": bool(JOBS), "fila_ativa": _queue_active(), "jobs": _download_jobs()})
             if len(p) == 3 and p[:2] == ["api", "metadados"]:
-                return self._json(200, _with_cover(_metadata_for(self._work(p[2])), int(p[2])))
+                return self._json(200, _with_cover(_metadata_for(self._work(p[2])), p[2]))
             if len(p) == 3 and p[:2] == ["api", "obra"]:
                 return self._json(200, chapter_list(self._work(p[2])))
             if len(p) == 4 and p[:2] == ["api", "leitor"] and CHAPTER_RE.match(p[3]):
@@ -1192,35 +1210,35 @@ class H(BaseHTTPRequestHandler):
                 code,obj=200,{"ok":True,"obra":info,"aviso":notice}
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}","detalhe":_add_error_report(e,body.get("url",""))}
         elif route == "/api/obras/atualizar-mapa":
-            try: code,obj=200,_refresh_map(WORKS[int(body.get("obra"))])
+            try: code,obj=200,_refresh_map(H._work(body.get("obra")))
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
         elif route == "/api/obras/comentarios":
             try:
-                work=WORKS[int(body.get("obra"))]
+                work=H._work(body.get("obra"))
                 if not _adapter_for(work).supports_comments: raise ValueError("Comentários não estão disponíveis para esta fonte.")
                 if not isinstance(body.get("ativo"),bool): raise ValueError("Valor inválido.")
                 work["baixar_comentarios"]=body["ativo"]; core.save_catalog(WORKS); code,obj=200,{"ok":True,"ativo":body["ativo"]}
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/obras/remover":
             try:
-                idx=int(body.get("obra")); work=WORKS[idx]
+                work = H._work(body.get("obra"))
                 if body.get("confirmacao")!=work.get("nome"): raise ValueError("Confirmação do nome da obra não corresponde.")
-                core.mark_removed(work); WORKS.pop(idx); core.save_catalog(WORKS); code,obj=200,{"ok":True,"arquivos_preservados":True}
+                core.mark_removed(work); WORKS.remove(work); core.save_catalog(WORKS); code,obj=200,{"ok":True,"arquivos_preservados":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/obras/abrir-pasta":
             try:
-                folder=core.work_root(WORKS[int(body.get("obra"))]).resolve()
+                folder=core.work_root(H._work(body.get("obra"))).resolve()
                 if not folder.is_dir(): raise ValueError("Pasta da obra não existe.")
                 webbrowser.open(folder.as_uri()); code,obj=200,{"ok":True}
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/integridade/verificar":
             try:
-                complete_list,incomplete,without_data=_source_adapter(WORKS[int(body.get("obra"))]).verify_work(WORKS[int(body.get("obra"))],detailed=True)
+                complete_list,incomplete,without_data=_source_adapter(H._work(body.get("obra"))).verify_work(H._work(body.get("obra")),detailed=True)
                 code,obj=200,{"ok":True,"completos":complete_list,"incompletos":incomplete,"sem_dados":without_data}
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
         elif route == "/api/integridade/reconciliar":
             try:
-                result=_source_adapter(WORKS[int(body.get("obra"))]).reconcile_work(WORKS[int(body.get("obra"))],apply=body.get("aplicar") is True)
+                result=_source_adapter(H._work(body.get("obra"))).reconcile_work(H._work(body.get("obra")),apply=body.get("aplicar") is True)
                 code,obj=200,{"ok":True,"capitulos":len(result),"problemas":sum(1 for _,r,err in result if err or (r and r.get("faltantes_ou_invalidos")))}
             except Exception as e: code,obj=400,{"erro":f"{type(e).__name__}: {e}"}
         elif route == "/api/baixar":
@@ -1229,8 +1247,7 @@ class H(BaseHTTPRequestHandler):
             code, obj = unblock(body)
         elif route == "/api/leitura/marcar":
             try:
-                idx = int(body.get("obra"))
-                work = WORKS[idx]
+                work = H._work(body.get("obra"))
                 chapter_num = str(body.get("numero", "")).strip()
                 is_read = body.get("lido")
                 if not chapter_num or not isinstance(is_read, bool):
@@ -1250,12 +1267,11 @@ class H(BaseHTTPRequestHandler):
                     item["last_read"] = item["read"][-1] if item["read"] else None
                     _save_reading(data)
                 code, obj = 200, {"ok": True, "lido": is_read}
-            except (ValueError, TypeError, IndexError, KeyError) as e:
+            except (ValueError, TypeError, LookupError) as e:
                 code, obj = 400, {"erro": str(e) or "Obra/capítulo inválido."}
         elif route == "/api/leitura/ultimo":
             try:
-                idx = int(body.get("obra"))
-                work = WORKS[idx]
+                work = H._work(body.get("obra"))
                 chapter_num = str(body.get("numero", "")).strip()
                 with READ_LOCK:
                     data = _load_reading()
@@ -1263,11 +1279,11 @@ class H(BaseHTTPRequestHandler):
                     item["last_opened"] = chapter_num
                     _save_reading(data)
                 code, obj = 200, {"ok": True}
-            except (ValueError, TypeError, IndexError, KeyError) as e:
+            except (ValueError, TypeError, LookupError) as e:
                 code, obj = 400, {"erro": str(e) or "Obra inválida."}
         elif route == "/api/leitura/marcar-lote":
             try:
-                idx=int(body.get("obra")); work=WORKS[idx]; nums=body.get("numeros"); is_read=body.get("lido")
+                work = H._work(body.get("obra")); nums=body.get("numeros"); is_read=body.get("lido")
                 if not isinstance(nums,list) or len(nums)>500 or not isinstance(is_read,bool): raise ValueError("Lista ou estado inválido.")
                 valid={str(core.number_key(c["numero"])) for c in core.load_chapters(work)}; clean={str(x) for x in nums}
                 if not clean.issubset(valid): raise ValueError("Há capítulos que não pertencem à obra.")
@@ -1282,7 +1298,7 @@ class H(BaseHTTPRequestHandler):
             except Exception as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/leitura/posicao":
             try:
-                idx=int(body.get("obra")); work=WORKS[idx]; chapter_num=str(body.get("numero","")).strip(); ratio=float(body.get("scroll_ratio",0))
+                work = H._work(body.get("obra")); chapter_num=str(body.get("numero","")).strip(); ratio=float(body.get("scroll_ratio",0))
                 valid={str(core.number_key(c["numero"])) for c in core.load_chapters(work)}
                 if chapter_num not in valid or not 0<=ratio<=1: raise ValueError("Posição inválida.")
                 with READ_LOCK:
@@ -1302,14 +1318,13 @@ class H(BaseHTTPRequestHandler):
                     if prov == "anilist": res = _anilist_search(search_term)
                     elif prov == "anilist_novel": res = _anilist_search(search_term, True)
                     elif prov == "jikan": res = _jikan_search(search_term)
-                    else: res = _illusia_meta(WORKS[int(body.get("obra"))])
+                    else: res = _illusia_meta(H._work(body.get("obra")))
                     code, obj = 200, {"results": res}
                 except Exception as e:
                     code, obj = 502, {"erro": f"Não foi possível consultar {provider_names[prov]}: {type(e).__name__}: {e}"}
         elif route == "/api/metadados/salvar":
             try:
-                idx = int(body.get("obra"))
-                work = WORKS[idx]
+                work = H._work(body.get("obra"))
                 meta = body.get("metadata")
                 if not isinstance(meta, dict):
                     raise ValueError("Metadados inválidos.")
@@ -1334,8 +1349,8 @@ class H(BaseHTTPRequestHandler):
                 notice = None
                 if clean.get("cover_url") and not clean.get("cover_file"):
                     notice = "A capa não foi baixada: só são aceitas capas (https) de AniList, MyAnimeList e Illusia."
-                code, obj = 200, {**_with_cover(clean, idx), "aviso": notice}
-            except (ValueError, TypeError, IndexError, KeyError) as e:
+                code, obj = 200, {**_with_cover(clean, _work_ref(work)), "aviso": notice}
+            except (ValueError, TypeError, LookupError) as e:
                 code, obj = 400, {"erro": str(e) or "Obra/metadados inválidos."}
         else:
             code, obj = 404, {"erro": "Não encontrado."}
@@ -1346,6 +1361,7 @@ def main():
     global WORKS
     try:
         snapshot_state(core.ROOT)
+        trash.purge(core.ROOT)
     except OSError as exc:
         print(f"AVISO: não foi possível copiar os registros: {exc}")
     WORKS = core.load_catalog()

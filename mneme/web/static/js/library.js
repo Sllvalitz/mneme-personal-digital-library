@@ -43,7 +43,7 @@ function filteredWorks(){
     }
     return true;
   });
-  if(sort==="added")arr.sort((a,b)=>b.i-a.i);
+  if(sort==="added")arr.sort((a,b)=>b.ordem-a.ordem);
   else if(sort==="read")arr.sort((a,b)=>(b.lidos||0)-(a.lidos||0));
   else if(sort==="chapters")arr.sort((a,b)=>(b.total||0)-(a.total||0));
   else arr.sort((a,b)=>workTitle(a).localeCompare(workTitle(b),"pt-BR"));

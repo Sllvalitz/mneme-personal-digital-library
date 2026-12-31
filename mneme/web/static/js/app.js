@@ -9,7 +9,7 @@ function renderExploreResults(data){
     local.append(el("article",{class:"explore-row"},
       el("img",{class:"explore-cover",src:"/capa/"+w.index,alt:"Capa de "+w.title,onerror:e=>e.currentTarget.replaceWith(el("div",{class:"explore-cover"},"▧"))}),
       el("div",{},el("h3",{},w.title),el("p",{},(w.source_name||w.source_id)+" · já cadastrada")),
-      el("div",{class:"queue-actions"},webUrl(state?.obras?.[w.index]?.url)?outLink(state.obras[w.index].url,"Ver na fonte","linkbtn"):null,el("button",{onclick:()=>openWork(w.index)},"Abrir obra"))));
+      el("div",{class:"queue-actions"},webUrl(w.url)?outLink(w.url,"Ver na fonte","linkbtn"):null,el("button",{onclick:()=>openWork(w.index)},"Abrir obra"))));
   }
   if(!(data.local_results||[]).length)local.append(el("div",{class:"empty compact"},"Nenhuma obra correspondente na biblioteca local."));
   for(const group of data.remote_groups||[]){

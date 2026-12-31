@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[2]
-SKIP = {"backups", "logs", "api_cache"}
+SKIP = {"backups", "logs", "api_cache", "lixeira"}
 
 
 def _stamp():
@@ -48,7 +48,8 @@ def create(destination, base=BASE):
         raise SystemExit(f"Pasta de dados não encontrada: {data}")
     if destination == data or data in destination.parents:
         raise SystemExit("O destino do backup precisa ficar fora da pasta data.")
-    sources = [p for p in data.rglob("*") if p.is_file() and p.suffix not in (".tmp", ".part")]
+    sources = [p for p in data.rglob("*") if p.is_file() and p.suffix not in (".tmp", ".part")
+               and p.relative_to(data).parts[0] != "lixeira"]
     sources += [p for p in (base / "config.json", base / "config_fontes.json") if p.is_file()]
     mirror, versions = destination / "arquivos", destination / "versoes" / _stamp()
     copied = 0

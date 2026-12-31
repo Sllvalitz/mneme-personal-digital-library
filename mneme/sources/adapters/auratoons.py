@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
+from mneme.core import storage
 from mneme.sources.registry import SourceAdapter
 from mneme.sources.web_fetch import _block_marker, _browser_html, _is_access_denial
 
@@ -72,9 +73,7 @@ def _fix_saved_covers(root):
                 if fixed != url:
                     meta["cover_url"], changed = fixed, True
         if changed:
-            temp = path.with_suffix(".tmp")
-            temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            temp.replace(path)
+            storage.write_json(path, data)
     except (OSError, ValueError, AttributeError):
         pass
 
@@ -295,8 +294,7 @@ def api_pages(core, slug, chapter, root_dir, page=None):
         raise core.SiteBlockedError(f"Aura Toons não liberou o capítulo: {reason}")
     urls = [urljoin(SITE, str(item)) for item in data["urls"]]
     cache = Path(root_dir) / "api_cache" / f"{chapter['id']}.json"
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps({"pages": urls}, ensure_ascii=False), encoding="utf-8")
+    storage.write_json(cache, {"pages": urls})
     return urls, data
 
 
@@ -377,8 +375,7 @@ def search_catalog(core, query, engine="native", fallback_playwright=True):
         total = re.search(r"Página\s*\d+\s*de\s*(\d+)", " ".join(page.text))
         index["total"] = int(total.group(1)) if total else index["total"]
         index["pages"][str(number)] = works
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        storage.write_json(cache, index)
         fetched += 1
         if matches():
             break
@@ -403,8 +400,7 @@ def _add_covers(core, results, index, cache, engine, fallback_playwright):
             image = page.meta.get("og:image")
             if image:
                 covers[slug] = urljoin(SITE, image)
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+                storage.write_json(cache, index)
         item["cover_url"] = direct_cover(covers.get(slug))
 
 

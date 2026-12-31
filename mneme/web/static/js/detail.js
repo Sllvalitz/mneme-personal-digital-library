@@ -117,7 +117,7 @@ function renderDetailRaw(){
     item("shield","","Verificar integridade","Audita capítulos baixados desta obra",()=>{nav("integrity");runIntegrity(selected,false)}),
     el("hr"),
     item("undo","warnitem","Remover do catálogo","Mantém todos os arquivos baixados no disco",()=>removeWork(selected,o.nome)),
-    item("trash","dangeritem","Apagar obra","Exclui permanentemente capítulos, capa e histórico",()=>deleteWork(selected,o.nome)));
+    item("trash","dangeritem","Apagar obra","Manda capítulos, capa e histórico para a lixeira",()=>deleteWork(selected,o.nome)));
   const moreBtn=el("button",{class:"act","aria-haspopup":"menu","aria-label":"Mais ações",onclick:ev=>{ev.stopPropagation();const open=pop.hidden;document.querySelectorAll(".popmenu").forEach(p=>p.hidden=true);pop.hidden=!open}},ic("more"),el("span",{class:"lbl"},"Mais"),el("span",{class:"lbls"},"Mais"));
   const quick=el("div",{class:"quick"},
     act("search","Buscar metadados","Buscar",()=>openMetadata(selected,title)),
