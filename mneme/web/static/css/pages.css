@@ -336,8 +336,16 @@ pre#log{background:var(--c-bg);border:1px solid var(--c-separator);border-radius
 .linkbtn:hover{background:var(--c-surface-3);color:var(--c-text)}
 
 /* Avisos e atividades */
-.bell{position:relative;flex:none;margin-left:auto}
-.bell .navbadge{position:absolute;top:2px;right:2px}
+.bell{position:relative;flex:none}
+/* Biblioteca: o sino fica no canto superior direito, na linha do caminho da página. */
+body[data-page="library"] .topbar .crumb{order:-2;flex:1 1 calc(100% - 72px)}
+body[data-page="library"] .bell{order:-1;margin-left:auto}
+/* Em telas estreitas o caminho some: o sino fica à direita da busca. */
+@media (max-width:900px){
+  body[data-page="library"] .topsearch{flex:1;width:auto}
+  body[data-page="library"] .bell{order:0;margin-left:0}
+}
+.bell .navbadge{position:absolute;top:-3px;right:-5px;margin:0;min-width:16px;height:16px;padding:0 4px;font-size:10px;line-height:16px}
 .bell.critical{color:var(--c-bad)}
 .notice-filters{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-bottom:var(--sp-4)}
 .notice-list{display:flex;flex-direction:column;gap:var(--sp-2);margin:var(--sp-3) 0 var(--sp-5)}
