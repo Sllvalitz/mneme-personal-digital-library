@@ -7,11 +7,10 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
-from mneme.core import trash
+from mneme.core import layout, trash
 
-DATA = Path(__file__).resolve().parents[2] / "data"
+DATA = layout.DATA_DIR
 
 
 def main(argv=None):

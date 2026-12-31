@@ -9,6 +9,7 @@ recebido em `create_adapter(context)`.
 """
 from __future__ import annotations
 
+from mneme.core import browser as browser_factory
 import json
 import re
 from datetime import datetime, timezone
@@ -138,7 +139,7 @@ def _fetch_lycantoons_rendered(module, query):
     browser = None
     try:
         pw = manager.start()
-        browser = pw.chromium.launch(channel="msedge", headless=False)
+        browser = browser_factory.launch(pw)
         page = browser.new_page(user_agent=getattr(module, "UA", None))
         page.goto(url, wait_until="domcontentloaded", timeout=25000)
         try:

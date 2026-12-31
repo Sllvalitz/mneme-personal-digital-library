@@ -142,3 +142,18 @@ python -m mneme.tools.lixeira listar
 python -m mneme.tools.lixeira restaurar <id>
 python -m mneme.tools.lixeira esvaziar
 ```
+
+## Variáveis de ambiente
+
+Sem nenhuma delas, o comportamento no Windows não muda.
+
+| Variável | Uso |
+| --- | --- |
+| `MNEME_DATA_DIR` | Pasta do acervo |
+| `MNEME_CONFIG_DIR` | Pasta de `config.json` e `config_fontes.json` |
+| `MNEME_HOST`, `MNEME_PORT` | Endereço e porta fixos |
+| `MNEME_ALLOWED_HOSTS` | Nomes extras aceitos, separados por vírgula |
+| `MNEME_ALLOW_NO_AUTH=1` | Obrigatória para escutar fora de `127.0.0.1` enquanto não há login |
+| `MNEME_NO_BROWSER=1` | Não abrir o navegador ao iniciar |
+| `MNEME_BROWSER`, `MNEME_HEADLESS` | Navegador da automação (`msedge`, `chromium`, `chrome`) |
+| `MNEME_USER_AGENT` | Identificação enviada às fontes |

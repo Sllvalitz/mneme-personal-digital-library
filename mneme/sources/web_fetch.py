@@ -72,6 +72,7 @@ class _PageMetadataParser(__import__("html.parser", fromlist=["HTMLParser"]).HTM
         if self._in_name_h1: self.h1_name += data
 
 
+from mneme.core import browser as browser_factory
 def _clean_catalog_title(value):
     import re
     title=re.sub(r"\s+", " ", str(value or "")).strip(" \t\r\n-|·")
@@ -111,7 +112,7 @@ def _browser_html(module, url, params=None, timeout=30000):
     manager = factory(); browser = None
     try:
         pw = manager.start()
-        browser = pw.chromium.launch(channel="msedge", headless=False)
+        browser = browser_factory.launch(pw)
         page = browser.new_page(user_agent=getattr(owner, "UA", None))
         response = page.goto(target, wait_until="domcontentloaded", timeout=timeout)
         status = response.status if response else None

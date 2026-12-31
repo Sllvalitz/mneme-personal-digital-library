@@ -13,7 +13,15 @@ sys.dont_write_bytecode = True
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-DATA_DIR = BASE_DIR / "data"
+
+
+def _directory(variable, default):
+    value = os.environ.get(variable, "").strip()
+    return Path(value).expanduser().resolve() if value else default
+
+
+DATA_DIR = _directory("MNEME_DATA_DIR", BASE_DIR / "data")
+CONFIG_DIR = _directory("MNEME_CONFIG_DIR", BASE_DIR)
 WORKS_DIR = DATA_DIR / "obras"
 
 RENAMED_DATA_FILES = {
@@ -30,7 +38,7 @@ def _move_no_overwrite(src: Path, dst: Path, report: list[str]) -> None:
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(dst))
-    report.append(f"Movido: {src.name} -> {dst.relative_to(BASE_DIR)}")
+    report.append(f"Movido: {src.name} -> {dst}")
 
 
 def prepare_layout() -> list[str]:

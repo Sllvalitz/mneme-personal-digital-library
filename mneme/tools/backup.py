@@ -14,7 +14,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parents[2]
+from mneme.core import layout
+
 SKIP = {"backups", "logs", "api_cache", "lixeira"}
 
 
@@ -41,20 +42,23 @@ def snapshot_state(data_dir, keep=14):
     return destination
 
 
-def create(destination, base=BASE):
-    base, destination = Path(base).resolve(), Path(destination).resolve()
-    data = base / "data"
+def create(destination, base=None):
+    data = Path(base) / "data" if base else layout.DATA_DIR
+    config = Path(base) if base else layout.CONFIG_DIR
+    data, destination = data.resolve(), Path(destination).resolve()
     if not data.is_dir():
         raise SystemExit(f"Pasta de dados não encontrada: {data}")
     if destination == data or data in destination.parents:
         raise SystemExit("O destino do backup precisa ficar fora da pasta data.")
     sources = [p for p in data.rglob("*") if p.is_file() and p.suffix not in (".tmp", ".part")
                and p.relative_to(data).parts[0] != "lixeira"]
-    sources += [p for p in (base / "config.json", base / "config_fontes.json") if p.is_file()]
+    configs = [p for p in (config / "config.json", config / "config_fontes.json") if p.is_file()]
+    # No backup a estrutura é sempre data/ + ajustes, onde quer que as pastas estejam.
+    names = [(p, Path("data") / p.relative_to(data)) for p in sources]
+    names += [(p, Path(p.name)) for p in configs]
     mirror, versions = destination / "arquivos", destination / "versoes" / _stamp()
     copied = 0
-    for source in sources:
-        relative = source.relative_to(base)
+    for source, relative in names:
         target = mirror / relative
         if target.is_file():
             a, b = source.stat(), target.stat()
@@ -66,7 +70,7 @@ def create(destination, base=BASE):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
         copied += 1
-    return copied, len(sources)
+    return copied, len(names)
 
 
 def restore(origin, destination):

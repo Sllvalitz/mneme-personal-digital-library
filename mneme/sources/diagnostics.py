@@ -5,6 +5,7 @@ Faz no máximo 3 páginas e 1 chamada de API (a da obra, deduzida da API de
 capítulo), com pausa entre elas, e para em qualquer recusa ou desafio. Não baixa imagens nem contorna proteções.
 Uso: python -m mneme.sources.diagnostics https://site.com/pagina-da-obra
 """
+from mneme.core import browser as browser_factory
 import inspect
 import json
 import re
@@ -199,7 +200,7 @@ def _render_page(url):
     request_calls, json_responses, ignored = [], [], []
     host = urlparse(url).hostname or ""
     with sync_playwright() as pw:
-        browser_instance = pw.chromium.launch(channel="msedge", headless=False)
+        browser_instance = browser_factory.launch(pw)
         try:
             page_entry = browser_instance.new_page(user_agent=UA)
             responses, finished = [], set()

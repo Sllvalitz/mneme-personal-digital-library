@@ -15,6 +15,7 @@ Não contorna bloqueios, desafios ou autenticação.
 """
 from __future__ import annotations
 
+from mneme.core import browser as browser_factory
 import hashlib
 import html as _html
 import json
@@ -37,7 +38,7 @@ from mneme.sources.web_fetch import (
 SOURCE_KEY = "illusia"
 SITE = "https://illusia.com.br"
 HOSTS = {"illusia.com.br", "www.illusia.com.br"}
-SOURCES_CONFIG_PATH = core.BASE / "config_fontes.json"
+SOURCES_CONFIG_PATH = core.layout.CONFIG_DIR / "config_fontes.json"
 TEXT_FILE = "texto.json"
 COMMENTS_FILE = "comentarios.json"
 RAW_COMMENTS_FILE = "comentarios_raw.html"
@@ -391,7 +392,7 @@ def _browser_html(url):
         raise RuntimeError("Playwright não está instalado para a fonte Illusia.")
     manager=core.sync_playwright(); browser=None
     try:
-        pw=manager.start(); browser=pw.chromium.launch(channel="msedge",headless=False)
+        pw=manager.start(); browser=browser_factory.launch(pw)
         page=browser.new_page(user_agent=getattr(core,"UA",None))
         response=page.goto(url,wait_until="domcontentloaded",timeout=core.CONFIG["timeouts"]["browser_navigation_ms"])
         status=response.status if response else None
@@ -898,7 +899,7 @@ def download_work(work, interval=None, engine="native", fallback_playwright=True
                     if page is None:
                         manager = core.sync_playwright()
                         pw = manager.start()
-                        browser = pw.chromium.launch(channel="msedge", headless=False)
+                        browser = browser_factory.launch(pw)
                         page = browser.new_page()
                     raw_html, with_html = _fetch_browser(page, ctrl, url, cfg["comments_wait_ms"] if wants_comments else 1000)
                     method_name = "Playwright/Microsoft Edge"
@@ -912,7 +913,7 @@ def download_work(work, interval=None, engine="native", fallback_playwright=True
                             raise
                         if page is None:
                             manager = core.sync_playwright(); pw = manager.start()
-                            browser = pw.chromium.launch(channel="msedge", headless=False); page = browser.new_page()
+                            browser = browser_factory.launch(pw); page = browser.new_page()
                         raw_html, with_html = _fetch_browser(page, ctrl, url, 1000)
                         method_name = "Playwright/Microsoft Edge (fallback)"
                 post_id = ""
@@ -924,7 +925,7 @@ def download_work(work, interval=None, engine="native", fallback_playwright=True
                             raise
                         if page is None:
                             manager = core.sync_playwright(); pw = manager.start()
-                            browser = pw.chromium.launch(channel="msedge", headless=False); page = browser.new_page()
+                            browser = browser_factory.launch(pw); page = browser.new_page()
                         raw_html, with_html = _fetch_browser(page, ctrl, url, cfg["comments_wait_ms"] if wants_comments else 1000)
                         method_name = "Playwright/Microsoft Edge (fallback de extração)"
                         parsed = parse_chapter(raw_html, url)

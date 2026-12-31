@@ -18,6 +18,7 @@ import secrets
 import uuid
 import threading
 import time
+import signal
 import webbrowser
 import urllib.request
 import urllib.error
@@ -940,6 +941,25 @@ def _clear_cover_cache():
             "message":"Cache de capas limpo. Biblioteca, metadados textuais, downloads e histórico foram preservados."}
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+def server_settings(env=None):
+    """Endereço, portas e nomes aceitos. Sem variáveis, só este computador."""
+    env = os.environ if env is None else env
+    host = env.get("MNEME_HOST", "").strip() or "127.0.0.1"
+    if host not in LOOPBACK and env.get("MNEME_ALLOW_NO_AUTH") != "1":
+        raise SystemExit("O Mnḗmē ainda não tem login. Para abrir fora deste computador, proteja o acesso "
+                         "(VPN ou porta publicada só em 127.0.0.1) e defina MNEME_ALLOW_NO_AUTH=1.")
+    value = env.get("MNEME_PORT", "").strip()
+    ports = [int(value)] if value else list(range(8765, 8800))
+    allowed = [x.strip() for x in env.get("MNEME_ALLOWED_HOSTS", "").split(",") if x.strip()]
+    return host, ports, allowed
+
+def allowed_names(port, extra):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}", *extra}
+    origins = {f"http://{h}" for h in hosts} | {f"https://{h}" for h in extra}
+    return hosts, origins
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -971,6 +991,8 @@ class H(BaseHTTPRequestHandler):
         raise LookupError("Obra não encontrada. Atualize a página.")
 
     def do_GET(self):
+        if self.path == "/healthz":
+            return self._json(200, {"ok": True})
         if not self._host_ok():
             return self._json(403, {"erro": "Host não permitido."})
         parsed=urlparse(self.path); p=[unquote(x) for x in parsed.path.split("/") if x]
@@ -1376,25 +1398,33 @@ def main():
         data = q.load_queue(QUEUE_FILE)  # recupera tarefas "running" de uma sessão anterior (somente aqui)
         if q.clear_finished(data): q.save_queue(QUEUE_FILE, data)
     except ValueError as exc: print(f"AVISO: {exc}")
+    host, ports, extra = server_settings()
     srv = None
-    for port in range(8765, 8800):
+    for port in ports:
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+            srv = ThreadingHTTPServer((host, port), H)
             break
         except OSError:
             continue
     if srv is None:
-        raise SystemExit("Nenhuma porta livre entre 8765 e 8799.")
+        raise SystemExit(f"Porta indisponível: {ports[0]} a {ports[-1]}.")
     threading.Thread(target=_cache_missing_covers, daemon=True, name="mneme-capas").start()
-    srv.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    srv.origin_hosts = {f"http://{h}" for h in srv.hosts}
+    srv.hosts, srv.origin_hosts = allowed_names(port, extra)
     url = f"http://127.0.0.1:{port}/"
-    print(f"Interface web em {url} (somente neste computador). Ctrl+C para encerrar.")
-    webbrowser.open(url)
+    local = host in LOOPBACK
+    print(f"Interface web em {url}" + (" (somente neste computador)." if local else f" (escutando em {host}).") + " Ctrl+C para encerrar.")
+    if local and os.environ.get("MNEME_NO_BROWSER") != "1":
+        webbrowser.open(url)
+
+    def stop(*_):
+        # shutdown() precisa vir de outra thread que não a do serve_forever.
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, stop)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\nEncerrado.")
+        pass
+    print("\nEncerrado.")
 
 
 if __name__ == "__main__":

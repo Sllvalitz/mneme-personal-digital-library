@@ -7,6 +7,8 @@ este módulo traz a infraestrutura que todos eles usam.
 Usa Edge visível via Playwright e não contorna controles de acesso.
 """
 from __future__ import annotations
+from mneme.core import browser as browser_factory
+import os
 import hashlib, json, re, sys, time, logging, threading
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone, timedelta
@@ -33,9 +35,11 @@ ROOT = layout.DATA_DIR
 WORKS_ROOT = layout.WORKS_DIR
 CATALOG_PATH = ROOT / "catalogo.json"
 QUEUE_PATH = ROOT / "fila_tarefas.json"
-CONFIG_PATH = BASE / "config.json"
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0")
+CONFIG_PATH = layout.CONFIG_DIR / "config.json"
+UA = os.environ.get("MNEME_USER_AGENT") or (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0" if sys.platform == "win32" else
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 HEADERS = {"User-Agent": UA, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"}
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"}
 CANCEL_DOWNLOAD = CancelSignal()
@@ -986,7 +990,7 @@ def download_work(work, interval=None, engine="playwright", fallback_playwright=
         if page is None:
             if sync_playwright is None: raise RuntimeError("Playwright não está instalado para o fallback.")
             manager = sync_playwright(); pw = manager.start()
-            browser = pw.chromium.launch(channel="msedge", headless=False)
+            browser = browser_factory.launch(pw)
             page = browser.new_page()
         return page
     try:

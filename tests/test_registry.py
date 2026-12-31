@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -271,6 +272,7 @@ class LycanToonsFallbackImportRegressionTests(unittest.TestCase):
         self.assertEqual(result[0]['title'], 'Obra Exemplo')
 
 class BrowserPolicyTests(unittest.TestCase):
+    @mock.patch("sys.platform", "win32")
     def test_illusia_playwright_mode_uses_visible_edge_for_catalog(self):
         from types import SimpleNamespace
         from mneme.sources.adapters.illusia import _search_illusia
