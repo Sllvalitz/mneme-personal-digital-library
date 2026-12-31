@@ -18,6 +18,7 @@ import secrets
 import uuid
 import threading
 import time
+import shutil
 import signal
 import webbrowser
 import urllib.request
@@ -29,6 +30,7 @@ from urllib.parse import unquote, urlparse
 
 from mneme.core import storage
 from mneme.core import trash
+from mneme.core.events import Events
 from mneme.tools.backup import snapshot_state
 from mneme.core import layout
 layout.prepare_layout()
@@ -599,6 +601,71 @@ def _preempt(job):
             time.sleep(0.2)
     threading.Thread(target=keep_preempting, daemon=True).start()
 
+def _events():
+    return Events(core.ROOT / "mneme.db")
+
+def _record(action):
+    """Registrar um evento nunca pode derrubar um download."""
+    try:
+        return action(_events())
+    except Exception as exc:
+        print(f"AVISO: evento não registrado: {type(exc).__name__}: {exc}")
+        return None
+
+GIB = 1024 ** 3
+
+def _disk_ok():
+    """Pausa a fila com pouco espaço; avisa antes de chegar lá."""
+    usage = shutil.disk_usage(core.ROOT)
+    minimum = float(os.environ.get("MNEME_MIN_FREE_GB") or 2) * GIB
+    free = f"{usage.free / GIB:.1f} GB livres de {usage.total / GIB:.0f} GB"
+    if usage.free < minimum:
+        _record(lambda e: e.notify("critico", "armazenamento", "Disco quase cheio: downloads pausados",
+                                   free, key="disco", action=True))
+        return False
+    if usage.free < usage.total * 0.10:
+        _record(lambda e: e.notify("aviso", "armazenamento", "Pouco espaço em disco", free, key="disco"))
+    else:
+        _record(lambda e: e.resolve("disco"))
+    return True
+
+def _job_title(job):
+    task = job["task"]
+    chapters = ("obra inteira" if task.get("mode") != "intervalo" else
+                f"capítulo {task['start']}" if str(task["start"]) == str(task["end"]) else
+                f"capítulos {task['start']} a {task['end']}")
+    return f"{job['obra']} · {chapters}"
+
+def _record_result(job, mapped, result):
+    result = result or {}
+    title, run = _job_title(job), job.get("run")
+    errors = result.get("errors")
+    errors = len(errors) if isinstance(errors, list) else int(errors or 0)
+    detail = result.get("reason") or (f"{errors} capítulo(s) com falha ou incompleto(s)" if errors else "")
+    status = {"completed": "concluida", "failed": "falhou", "interrupted": "falhou"}.get(mapped, "cancelada")
+    key = f"download:{job['task'].get('slug')}:{job['task'].get('start')}:{job['task'].get('end')}"
+    source = job["source"]
+
+    def action(events):
+        if run:
+            events.finish(run, status, detail)
+        if mapped == "completed":
+            events.resolve(key)
+            events.resolve("bloqueio:" + source)
+            events.notify("info", "download", "Download concluído", title, run_id=run)
+        elif mapped == "failed":
+            events.notify("erro", "download", "Download com falha",
+                          f"{title}: {detail or 'falha sem motivo informado'}. Use repetir na fila.",
+                          key=key, action=True, run_id=run)
+        elif mapped == "interrupted":
+            events.notify("critico", "fonte", f"{_source_name(source)} recusou o acesso",
+                          f"{title}. Revise o bloqueio antes de continuar.",
+                          key="bloqueio:" + source, action=True, run_id=run)
+        elif mapped == "paused_limit":
+            events.notify("aviso", "download", "Fila pausada pelo limite de capítulos", title,
+                          key="limite:" + source, run_id=run)
+    _record(action)
+
 def _run_job(job):
     task, work, source = job["task"], job["work"], job["source"]
     download_control.bind(job["control"]); _OUT.target = job["buf"]
@@ -628,6 +695,7 @@ def _run_job(job):
         finally:
             job["preempt"] = False
             JOBS.pop(source, None)
+    _record_result(job, mapped, result)
     QUEUE_WAKE.set()
 
 def _start_job(data, task):
@@ -638,6 +706,7 @@ def _start_job(data, task):
            "control": download_control.DownloadControl(), "buf": LogBuffer()}
     q.update_status(data,task["id"],"running"); q.save_queue(QUEUE_FILE,data)
     JOBS[source] = job; LAST.pop(source, None)
+    job["run"] = _record(lambda e: e.start("download", _job_title(job)))
     if not isinstance(sys.stdout, _StdoutRouter):
         sys.stdout = _StdoutRouter(sys.stdout)
     threading.Thread(target=_run_job, args=(job,), daemon=True, name="mneme-download-"+source).start()
@@ -649,12 +718,19 @@ def _queue_worker():
         try:
             with QUEUE_LOCK:
                 data=q.load_queue(QUEUE_FILE,recover=False)
-                for task in _next_tasks(data):
-                    _start_job(data, task)
+                pending = list(_next_tasks(data))
+                if pending and not _disk_ok():
+                    QUEUE_ENABLED=False; PRIORITY.clear()
+                else:
+                    for task in pending:
+                        _start_job(data, task)
             QUEUE_WAKE.wait(1); QUEUE_WAKE.clear()
         except Exception as exc:
             LAST["fila"] = {"obra": "Fila", "linhas": [f"Erro na fila: {type(exc).__name__}: {exc}"],
                             "resultado": {"status":"failed","reason":str(exc)}}
+            detail = f"{type(exc).__name__}: {exc}"
+            _record(lambda e: e.notify("critico", "sistema", "A fila parou por um erro interno",
+                                       detail, key="fila", action=True))
             QUEUE_ENABLED=False; PRIORITY.clear()
             QUEUE_WAKE.wait(2); QUEUE_WAKE.clear()
 
@@ -845,11 +921,20 @@ def _map_from_url(link):
     return info
 
 def _refresh_map(work):
+    before = {str(core.number_key(c["numero"])) for c in core.load_chapters(work)}
     info=_map_from_url(work["url"])
     if str(work.get("id","")) and not str(work.get("id","")).startswith("local:") and str(info["id"])!=str(work["id"]):
         raise RuntimeError("O ID retornado não corresponde à obra cadastrada. Atualização cancelada.")
     info["pasta"]=work["pasta"]; info["diretorio"]=str(core.work_root(work)); core.save_map(info)
     work.update({"id":info["id"],"nome":info["nome"],"url":info["url"],"fonte":info.get("fonte", work.get("fonte", "lycantoons"))}); core.save_catalog(WORKS)
+    new = {str(core.number_key(c["numero"])) for c in core.load_chapters(work)} - before
+    title = f"{work['nome']}: {len(new)} capítulo(s) novo(s)"
+    def action(events):
+        run = events.start("mapa", "Atualizar mapa · " + work["nome"])
+        events.finish(run, "concluida", title)
+        if new:
+            events.notify("info", "capitulos", title, run_id=run)
+    _record(action)
     return {"ok":True,"capitulos":len(info["capitulos"]),"aviso":info.get("aviso")}
 
 def unblock(body):
@@ -1001,6 +1086,14 @@ class H(BaseHTTPRequestHandler):
                 from urllib.parse import parse_qs
                 qs=parse_qs(parsed.query); work=self._work(qs.get("obra",[""])[0])
                 chapter_num=str(qs.get("numero",[""])[0]); return self._json(200,_reading_for(work).get("positions",{}).get(chapter_num,{}))
+            if parsed.path in ("/api/avisos/resumo", "/api/avisos", "/api/atividades"):
+                from urllib.parse import parse_qs
+                qs={k:v[0] for k,v in parse_qs(parsed.query).items()}
+                if parsed.path=="/api/avisos/resumo": return self._json(200,_events().summary())
+                days=int(qs.get("dias") or 0)
+                if parsed.path=="/api/avisos":
+                    return self._json(200,{"itens":_events().notifications(qs.get("severidade"),qs.get("categoria"),days)})
+                return self._json(200,{"itens":_events().runs(qs.get("tipo"),days)})
             if p==["logo.png"] and LOGO.is_file(): return self._send(200,LOGO.read_bytes(),"image/png","public, max-age=86400")
             if len(p)==3 and p[0]=="static" and p[1] in ("css","js") and STATIC_RE.match(p[2]):
                 asset=STATIC_ROOT/p[1]/p[2]
@@ -1187,6 +1280,12 @@ class H(BaseHTTPRequestHandler):
             code,obj=_add_queue_task(body)
         elif route == "/api/fila/baixar-agora":
             code,obj=_download_now(body)
+        elif route == "/api/avisos/ler":
+            try:
+                if body.get("todas") is True: _events().mark_read()
+                else: _events().mark_read(int(body.get("id")))
+                code,obj=200,{"ok":True}
+            except (ValueError,TypeError) as e: code,obj=400,{"erro":str(e)}
         elif route == "/api/fila/limpar":
             try:
                 with QUEUE_LOCK:
@@ -1384,6 +1483,7 @@ def main():
     try:
         snapshot_state(core.ROOT)
         trash.purge(core.ROOT)
+        _record(lambda e: e.recover())
     except OSError as exc:
         print(f"AVISO: não foi possível copiar os registros: {exc}")
     WORKS = core.load_catalog()

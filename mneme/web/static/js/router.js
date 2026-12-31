@@ -1,5 +1,5 @@
 /* Rotas pelo endereço (#/...) */
-const VIEWS=["library","downloads","integrity","explore","sources","settings","guide"];
+const VIEWS=["library","downloads","integrity","explore","sources","settings","guide","notices"];
 function workRoute(){const o=state?.obras?.find(x=>x.i===selected);return "#/obra/"+encodeURIComponent(o?.nome||"")}
 function routeFor(view){return view==="detail"?workRoute():"#/"+view}
 async function applyRoute(){

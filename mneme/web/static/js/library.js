@@ -5,14 +5,14 @@ function nav(to){
   if(prev!==target)window.scrollTo(0,0);
   if(target==="settings")renderSettings();
   const rota=routeFor(target);if(location.hash!==rota)history.pushState(null,"",rota);
-  for(const s of ["library","detail","downloads","integrity","explore","sources","settings","guide"]){
+  for(const s of ["library","detail","downloads","integrity","explore","sources","settings","guide","notices"]){
     const sec=$("#view-"+s);
     if(sec)sec.hidden=s!==target;
   }
-  const system=["integrity","sources","settings","guide"];
+  const system=["integrity","sources","settings","guide","notices"];
   document.querySelectorAll(".navitem,.tab[data-page]").forEach(b=>{const on=b.dataset.page===target||(target==="detail"&&b.dataset.page==="library");b.classList.toggle("active",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   $("#tab-more")?.classList.toggle("active",system.includes(target));
-  const names={library:"Minha biblioteca",explore:"Explorar obras",downloads:"Downloads",integrity:"Integridade",sources:"Fontes",settings:"Configurações",guide:"Guia"};
+  const names={library:"Minha biblioteca",explore:"Explorar obras",downloads:"Downloads",integrity:"Integridade",sources:"Fontes",settings:"Configurações",guide:"Guia",notices:"Avisos e atividades"};
   const wo=state?.obras?.find(x=>x.i===selected);
   const label=target==="detail"?(wo?workTitle(wo):"Obra"):(names[target]||"");
   $("#crumb").textContent=(system.includes(target)?"Sistema":"Biblioteca")+" / "+label;
@@ -20,6 +20,7 @@ function nav(to){
   if(target==="downloads")renderDownloads();
   if(target==="integrity")renderIntegrity();
   if(target==="sources")renderSources();
+  if(target==="notices")renderNotices();
   if(target==="explore")loadExploreSources();
 }
 

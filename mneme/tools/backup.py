@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,9 +32,14 @@ def snapshot_state(data_dir, keep=14):
     files = [p for p in data_dir.rglob("*")
              if p.is_file() and p.suffix in (".json", ".jsonl")
              and not SKIP.intersection(p.relative_to(data_dir).parts)]
-    if not files:
+    database = data_dir / "mneme.db"
+    if not files and not database.is_file():
         return None
     destination = root / _stamp()
+    if database.is_file():
+        destination.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as source_db, closing(sqlite3.connect(destination / "mneme.db")) as copy:
+            source_db.backup(copy)
     for source in files:
         target = destination / source.relative_to(data_dir)
         target.parent.mkdir(parents=True, exist_ok=True)

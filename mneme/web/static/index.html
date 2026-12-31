@@ -19,6 +19,7 @@
 
 <!-- Ícones do sistema (traço de 1,75 px, grade de 24). Uso: <svg class="icon"><use href="#i-nome"/></svg> -->
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.5h4"/></symbol>
   <symbol id="i-library" viewBox="0 0 24 24"><rect x="3.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="9.5" y="4" width="4.5" height="16" rx="1.2"/><path d="M16.3 5.7l3.7-1 2 14.8-3.9 1z"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></symbol>
@@ -76,6 +77,7 @@
   </nav>
   <nav class="navgroup" aria-label="Sistema">
     <div class="navlabel">Sistema</div>
+    <button class="navitem" data-page="notices"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="navtext">Avisos e atividades</span></button>
     <button class="navitem" data-page="integrity"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span class="navtext">Integridade</span><span class="navbadge" id="nav-err-badge" hidden></span></button>
     <button class="navitem" data-page="sources"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span class="navtext">Fontes</span></button>
     <button class="navitem" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span class="navtext">Configurações</span></button>
@@ -93,6 +95,7 @@
     <button class="menubtn iconbtn quiet" id="menu-toggle" aria-label="Abrir menu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
     <span class="crumb" id="crumb">Biblioteca / Minha biblioteca</span>
     <div class="search topsearch"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="global-search" type="search" placeholder="Buscar na biblioteca…" title="Pressione Enter para pesquisar nas fontes" aria-label="Buscar na biblioteca. Pressione Enter para pesquisar nas fontes" autocomplete="off" enterkeyhint="search"></div>
+    <button class="iconbtn quiet bell" id="bell" data-page-link="notices" aria-label="Notificações" title="Notificações"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="navbadge" id="bell-badge" hidden></span></button>
     <div class="libtools">
       <div class="segmented library-categories" role="group" aria-label="Tipo de conteúdo">
         <button class="catpill active" data-cat="all" aria-pressed="true">Todas</button>
@@ -135,6 +138,17 @@
           <div id="queue-list" class="queue-list"><div class="empty compact">Carregando fila…</div></div>
         </div>
       </div>
+    </section>
+
+    <section id="view-notices" hidden>
+      <header class="page-header"><div><h1>Avisos e atividades</h1><p>O que precisa da sua atenção e o que o Μνήμη fez.</p></div><button id="notices-read-all">Marcar todas como lidas</button></header>
+      <div class="notice-filters">
+        <select class="select" id="notices-severity" aria-label="Severidade"><option value="">Toda severidade</option><option value="critico">Crítico</option><option value="erro">Erro</option><option value="aviso">Aviso</option><option value="info">Informação</option></select>
+        <select class="select" id="notices-category" aria-label="Categoria"><option value="">Toda categoria</option><option value="download">Downloads</option><option value="capitulos">Capítulos novos</option><option value="fonte">Fontes</option><option value="armazenamento">Armazenamento</option><option value="sistema">Sistema</option></select>
+        <select class="select" id="notices-days" aria-label="Período"><option value="">Todo o período</option><option value="1">Últimas 24 horas</option><option value="7">7 dias</option><option value="30">30 dias</option></select>
+      </div>
+      <h2>Notificações</h2><div id="notices-list" class="notice-list"></div>
+      <h2>Atividades</h2><div id="runs-list" class="notice-list"></div>
     </section>
 
     <section id="view-integrity" hidden>
@@ -265,6 +279,7 @@
 <script src="/static/js/reader-pager.js"></script>
 <script src="/static/js/reader.js"></script>
 <script src="/static/js/metadata.js"></script>
+<script src="/static/js/notices.js"></script>
 <script src="/static/js/bindings.js"></script>
 <script src="/static/js/sources.js"></script>
 <script src="/static/js/explore.js"></script>

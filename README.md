@@ -157,3 +157,7 @@ Sem nenhuma delas, o comportamento no Windows não muda.
 | `MNEME_NO_BROWSER=1` | Não abrir o navegador ao iniciar |
 | `MNEME_BROWSER`, `MNEME_HEADLESS` | Navegador da automação (`msedge`, `chromium`, `chrome`) |
 | `MNEME_USER_AGENT` | Identificação enviada às fontes |
+
+## Avisos e atividades
+
+O sino no topo mostra o que precisa de atenção. Downloads, falhas, bloqueios, capítulos novos (ao atualizar o mapa) e pouco espaço ficam em `data/mneme.db`. Com menos de 2 GB livres (`MNEME_MIN_FREE_GB`), a fila pausa.
